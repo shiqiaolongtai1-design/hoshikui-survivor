@@ -9,16 +9,16 @@ const ctx = vm.createContext({ Math: M, console, performance, innerWidth: 390, i
 for (const f of ['js/data.js', 'js/game.js']) vm.runInContext(readFileSync(new URL(f, root), 'utf8'), ctx);
 vm.runInContext(`
 newGame(); startWave(true); G.mode='play'; view.w=390; view.h=780;
-let log=[], t0=0, d0=0, bossT=0, maxE=0, maxMs=0, sum=0, n=0, minHp=1, rewards=0, frames=0, big=0;
+let log=[], t0=0, d0=0, bossT=0, maxE=0, maxMs=0, sum=0, n=0, minHp=1, rewards=0, frames=0, big=0, evos=0, pulls=0;
 const limit = 60*60*30;
 while (G.sector < sectors && frames++ < limit) {
   if (G.mode==='reward'){ const c=rollCards(); takeCard(c[Math.floor(rnd(c.length))]); rewards++; G.mode='play'; hero.inv=.8; continue; }
   if (G.mode==='dead'){ retryWave(); continue; }
   if (G.mode==='gacha'){
     const inv=G.items.length, lv=G.items.map(i=>i.lv).join('/'), adv=(G.P-G.T).toFixed(2), r=gacha();
-    log.push({s:G.sector+1,min:+((G.time-t0)/60).toFixed(1),dead:G.deaths-d0,items:inv,rw:rewards,P:fmtLog(r.before),x:'×'+fmtLog(r.after-r.before),adv,boss:+(bossT).toFixed(0),maxE,minHp:+minHp.toFixed(2),ms:+(sum/n).toFixed(2),max:+maxMs.toFixed(1),big:big.toExponential(1)});
+    log.push({s:G.sector+1,min:+((G.time-t0)/60).toFixed(1),dead:G.deaths-d0,items:inv,rw:rewards,P:fmtLog(r.before),x:'×'+fmtLog(r.after-r.before),adv,boss:+(bossT).toFixed(0),maxE,minHp:+minHp.toFixed(2),ms:+(sum/n).toFixed(2),max:+maxMs.toFixed(1),big:big.toExponential(1),evos,pulls,stars:Object.values(G.sk).concat(Object.values(G.ar)).reduce((a,b)=>a+b,0)}); evos=0;
     t0=G.time; d0=G.deaths; bossT=0; maxE=0; minHp=1; rewards=0; sum=n=maxMs=0; big=0; nextSector(); continue; }
-  if (frames%240===0) enhanceAll();
+  if (frames%240===0) { for (const it of G.items) if (evolve(it)) evos++; if (!G.items.some(i=>evoReady(i))) enhanceAll(); let p; while ((p=pull(['sk','ar'][pulls%2],1))) pulls++; }
   if (frames%4===0){ let ax=0, ay=0;
     for (const e of E){ const dx=hero.x-e.x, dy=hero.y-e.y, d=Math.hypot(dx,dy); if(d<130+e.r){ const w=1/(d*d+60); ax+=dx*w*(e.boss?6:1); ay+=dy*w*(e.boss?6:1);} }
     for (const b of EB){ const dx=hero.x-b.x, dy=hero.y-b.y, d=Math.hypot(dx,dy); if(d<90){ax+=dx/(d*d+20)*2;ay+=dy/(d*d+20)*2;} }

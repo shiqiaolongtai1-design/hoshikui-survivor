@@ -39,6 +39,52 @@ const ITEMS = {
   lens:    { n: 'クリティカルレンズ', w: 0, d: '会心の確率を上げる' },
 };
 const SLOTS = 10;
+
+/* 上位武器。Lv10で進化でき、圧縮ガチャを通しても進化したまま残る */
+const EVO_LV = 10, EVO_COST = 60;
+const EVO = {
+  blaster: { n: 'ノヴァバスター',       d: '貫通する大型弾が、当たるたびに炸裂する' },
+  saber:   { n: 'ギャラクシーブレード', d: '逆回転する外側の刃が加わり、二重になる' },
+  missile: { n: 'メテオクラスター',     d: '爆発後に3発の子弾へ分裂する' },
+  coil:    { n: 'ボルテックストーム',   d: '落雷が近くの敵へ次々に連鎖する' },
+  field:   { n: 'ブラックホール',       d: '敵を吸い込む黒い穴を作り出す' },
+  laser:   { n: 'ジャッジメントレイ',   d: '光線が回転しながら戦場をなぎ払う' },
+  chakram: { n: 'ブラッドムーン',       d: '敵から敵へ跳ね回ってから戻る' },
+};
+const iname = it => it.evo ? EVO[it.id].n : ITEMS[it.id].n;
+const idesc = it => it.evo ? EVO[it.id].d : ITEMS[it.id].d;
+const iicon = it => it.evo ? it.id + 'X' : it.id;
+
+/* ---------- スターガチャ（スキルとアーマー） ----------
+ * 圧縮ガチャの対象にならない、ずっと残る装備。同じものを引くと★が上がる。
+ * 効果は★5で頭打ちにして、★5をさらに引いたぶんは戦闘力に変わる。 */
+const MAX_STAR = 5, SK_SLOTS = 3;
+const COIN = { goal: 3, elite: 10, boss: 30 };
+const PULL1 = 10, PULL10 = 90;
+const SKILLS = {
+  nova:      { n: 'スターノヴァ',     cd: 10, d: '周囲の敵をまとめて吹き飛ばす' },
+  freeze:    { n: 'コールドスリープ', cd: 18, d: 'ボス以外の敵を凍らせて止める' },
+  heal:      { n: 'リペアナノ',       cd: 22, d: 'HPが減ると自動で回復する' },
+  barrier:   { n: 'プリズムバリア',   cd: 18, d: '敵が迫ると攻撃を防ぐ壁を張る' },
+  meteor:    { n: 'メテオレイン',     cd: 12, d: '敵の群れに隕石を降らせる' },
+  overdrive: { n: 'オーバードライブ', cd: 20, d: '5秒間、武器の攻撃が速くなる' },
+  sdrone:    { n: 'サポートドローン', cd: 18, d: '8秒間、一緒に戦うドローンを呼ぶ' },
+  slash:     { n: '次元斬',           cd: 9,  d: '画面を横切る巨大な斬撃を放つ' },
+};
+const PARTS = { head: 'ヘルム', body: 'スーツ', arm: 'グローブ', leg: 'ブーツ' };
+const SERIES = {
+  van: { n: 'ヴァンガード', c: '#ff8a5c', base: 5,  up: 2,   t: v => `与ダメージ +${v}%`, d: '与えるダメージが増える', set: '4点セット：武器の攻撃間隔 -20%' },
+  gua: { n: 'ガーディアン', c: '#6cc0ff', base: 5,  up: 1.5, t: v => `被ダメージ -${v}%`, d: '受けるダメージが減る', set: '4点セット：ウェーブに1回だけ力尽きずに復活' },
+  sco: { n: 'スカウト',     c: '#a4e65c', base: 3,  up: 1,   t: v => `移動速度 +${v}%・スキル待ち時間 -${v}%`, d: '移動とスキルが速くなる', set: '4点セット：被弾後の無敵時間が2倍' },
+};
+const ARMORS = {};
+for (const sr in SERIES) for (const part in PARTS) ARMORS[part + '_' + sr] = { n: SERIES[sr].n + PARTS[part], part, sr };
+const armorVal = (id, star) => SERIES[ARMORS[id].sr].base + SERIES[ARMORS[id].sr].up * (star - 1);
+const GRADES = [
+  { n: '金', p: .05, star: 3, c: '#ffe14d' },
+  { n: '銀', p: .20, star: 2, c: '#dfe8ff' },
+  { n: '銅', p: .75, star: 1, c: '#e0a070' },
+];
 const RAR = [
   ['N', '#a9b3cf'], ['R', '#5db7ff'], ['SR', '#c07bff'], ['SSR', '#ffb53d'], ['UR', '#ff5d7a'],
   ['LR', '#3ff0c0'], ['神話', '#fff06a'], ['銀河', '#ff8cf0'], ['創世', '#ffffff'],

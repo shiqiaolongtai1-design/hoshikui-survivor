@@ -4,7 +4,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 const icon = (id, c = '') => `<img class="ic ${c}" src="${iconUrl(id)}" alt="">`;
 
 const UI = {
-  hudT: 0, sel: null, bq: [], bt: 0,
+  hudT: 0, tab: 'item', sel: null, bq: [], bt: 0,
   show(html, cls = '') { const o = $('modal'); o.className = 'on ' + cls; o.innerHTML = `<div class="panel">${html}</div>`; const f = o.querySelector('[data-focus]'); if (f) f.focus({ preventScroll: true }); },
   hide() { $('modal').className = ''; $('modal').innerHTML = ''; },
 
@@ -17,7 +17,14 @@ const UI = {
     $('pw').textContent = fmtLog(G.P);
     $('th').textContent = fmtLog(G.T);
     $('gems').textContent = G.gems;
-    $('gear').classList.toggle('ready', canEnhance());
+    const ev = G.items.some(canEvolve);
+    $('gear').classList.toggle('ready', ev || canEnhance());
+    $('gearl').textContent = ev ? '進化できる！' : '装備を強化';
+    $('coins').textContent = G.coins;
+    $('star').classList.toggle('ready', G.coins >= PULL1);
+    const key = G.eqS.join();
+    if (this.skKey !== key) { this.skKey = key; $('skills').innerHTML = G.eqS.map(id => `<i>${icon(id)}<s></s></i>`).join(''); }
+    G.eqS.forEach((id, k) => { const c = hero.sk[id] || 0, s = $('skills').children[k].lastChild; s.style.height = clamp(c / skillCd(id), 0, 1) * 100 + '%'; });
     $('goals').innerHTML = G.goals.map(g => {
       const v = Math.min(g.v, g.need);
       return `<li><span>${GOAL_TYPES[g.k].n(g)}</span><b>${Math.floor(v)}/${g.need}</b><i style="width:${v / g.need * 100}%"></i></li>`;
@@ -61,34 +68,85 @@ const UI = {
     this.show(`
       <h2>${why === 'box' ? '補給コンテナ' : '目標達成'}</h2><p>アイテムを1つ選ぶ</p>
       <div class="cards">${cards.map((c, i) => {
-        const it = item(c.id), D = ITEMS[c.id], r = it ? it.r : G.rb;
+        const it = item(c.id), D = it ? { n: iname(it), d: idesc(it) } : ITEMS[c.id], r = it ? it.r : G.rb;
         const cur = it ? form(it) : 0, nx = Math.min(6, 1 + r + Math.floor(((it ? it.lv + (c.big ? 5 : 3) : c.big ? 3 : 1) - 1) / 4));
         return `<button class="card" data-a="card" data-i="${i}" style="--c:${rarColor(r)}" ${i ? '' : 'data-focus'}>
-          ${icon(c.id, 'lg')}<span class="ct"><em>${c.big ? '<u>特大</u> ' : ''}${it ? `強化 Lv${it.lv}→${it.lv + (c.big ? 5 : 3)}` : '新規入手'}</em>
-          <b>${D.n}</b><span>${D.d}</span>${nx > cur && it ? `<span class="up">性能段階 ${cur}→${nx}</span>` : ''}</span>
+          ${icon(it ? iicon(it) : c.id, 'lg')}<span class="ct"><em>${c.big ? '<u>特大</u> ' : ''}${it ? `強化 Lv${it.lv}→${it.lv + (c.big ? 5 : 3)}` : '新規入手'}</em>
+          <b>${D.n}</b><span>${D.d}</span>${nx > cur && it ? `<span class="up">性能段階 ${cur}→${nx}</span>` : ''}${it && ITEMS[c.id].w && !it.evo && it.lv < EVO_LV && it.lv + (c.big ? 5 : 3) >= EVO_LV ? '<span class="up">上位武器に進化できるようになる</span>' : ''}</span>
           <span class="mul">×${(1 + cardGain(c)).toFixed(1)}<small>戦闘力</small></span></button>`;
       }).join('')}</div>
       <p class="now">いまの戦闘力 ${fmtLog(G.P)}</p>`);
   },
 
-  inv() {
-    if (G.mode !== 'play') return;
-    G.mode = 'inv'; this.sel = this.sel && item(this.sel) ? this.sel : G.items[0].id; this.drawInv();
+  inv(tab) {
+    if (G.mode !== 'play' || G.flags.won) return;
+    G.mode = 'inv'; if (tab) this.tab = tab; else if (this.tab === 'gacha') this.tab = 'item';
+    this.sel = this.sel && item(this.sel) ? this.sel : (G.items.find(canEvolve) || G.items[0]).id; this.drawInv();
   },
-  drawInv() {
-    const it = item(this.sel), D = ITEMS[it.id], c = upCost(it);
+  drawInv(focus) {
+    const T = [['item', '装備'], ['skill', 'スキル'], ['armor', 'アーマー'], ['gacha', 'ガチャ']];
+    const y = $('modal').scrollTop;
+    this.show(`<div class="tabs" role="tablist">${T.map(([k, n]) => `<button role="tab" aria-selected="${k === this.tab}" data-a="tab" data-id="${k}">${n}</button>`).join('')}</div>
+      ${{ item: () => this.tabItem(), skill: () => this.tabSkill(), armor: () => this.tabArmor(), gacha: () => this.tabGacha() }[this.tab]()}
+      <button data-a="close" data-focus>戦場に戻る</button>`);
+    if (!focus) $('modal').scrollTop = y;
+  },
+  tabItem() {
+    const it = item(this.sel), c = upCost(it), w = ITEMS[it.id].w;
     const after = G.items.reduce((a, i) => logAdd(a, i === it ? upgraded(i) : i.pw), -Infinity);
-    this.show(`
-      <h2>装備</h2>
+    return `
       <dl class="stat"><div><dt>戦闘力</dt><dd>${fmtLog(G.P)}</dd></div><div><dt>敵の脅威度</dt><dd class="bad">${fmtLog(G.T)}</dd></div><div><dt>最大HP</dt><dd>${fmtLog(G.P + 1)}</dd></div></dl>
       <div class="slots">${Array.from({ length: SLOTS }, (_, k) => {
         const i = G.items[k]; if (!i) return '<span class="slot empty"></span>';
-        return `<button class="slot ${i.id === it.id ? 'sel' : ''}" data-a="slot" data-id="${i.id}" style="--c:${rarColor(i.r)}" aria-label="${ITEMS[i.id].n}">${icon(i.id)}<em>${rarName(i.r)}</em><b>Lv${i.lv}</b></button>`;
+        return `<button class="slot ${i.id === it.id ? 'sel' : ''} ${i.evo ? 'evo' : ''}" data-a="slot" data-id="${i.id}" style="--c:${rarColor(i.r)}" aria-label="${iname(i)}">${icon(iicon(i))}<em>${rarName(i.r)}</em><b>Lv${i.lv}</b>${evoReady(i) ? '<u>進化</u>' : ''}</button>`;
       }).join('')}</div>
-      <div class="detail" style="--c:${rarColor(it.r)}">${icon(it.id, 'lg')}<div><b>${D.n}</b><span>${D.d}</span><span>力 ${fmtLog(it.pw)}・性能段階 ${form(it)}/6</span></div></div>
+      <div class="detail" style="--c:${rarColor(it.r)}">${icon(iicon(it), 'lg')}<div><b>${iname(it)}</b><span>${idesc(it)}</span><span>力 ${fmtLog(it.pw)}・性能段階 ${form(it)}/6</span></div></div>
+      ${w && !it.evo ? `<button class="evob" data-a="evolve" ${canEvolve(it) ? '' : 'disabled'}>${icon(it.id + 'X', 'lg')}<span><b>上位武器「${EVO[it.id].n}」に進化</b><span>${EVO[it.id].d}</span><span>${it.lv < EVO_LV ? `Lv${EVO_LV}で解放（いまLv${it.lv}）` : `クリスタル ${EVO_COST}（所持 ${G.gems}）・力 ×1.5`}</span></span></button>` : ''}
       <button class="big" data-a="enh" ${G.gems < c ? 'disabled' : ''}>強化する（クリスタル ${c}）<small>戦闘力 ${fmtLog(G.P)} → ${fmtLog(after)}</small></button>
-      <button data-a="enhall" ${canEnhance() ? '' : 'disabled'}>まとめて強化（所持 ${G.gems}）</button>
-      <button data-a="close" data-focus>戦場に戻る</button>`);
+      <button data-a="enhall" ${canEnhance() ? '' : 'disabled'}>まとめて強化（所持 ${G.gems}）</button>`;
+  },
+  stars(n) { return `<span class="stars" aria-label="星${n}">${'★'.repeat(n)}<i>${'★'.repeat(MAX_STAR - n)}</i></span>`; },
+  tabSkill() {
+    return `<p>${SK_SLOTS}つまで装備でき、戦闘中に自動で発動する。</p>
+      <div class="rows">${Object.keys(SKILLS).map(id => { const st = G.sk[id] || 0, on = G.eqS.includes(id), D = SKILLS[id];
+        return `<button class="row ${on ? 'on' : ''}" data-a="eqs" data-id="${id}" aria-pressed="${on}" ${st ? '' : 'disabled'}>${icon(id)}<span><b>${D.n}</b><span>${D.d}</span></span><em>${st ? `${this.stars(st)}<small>${on ? '装備中' : `${skillCd(id).toFixed(1)}秒ごと`}</small>` : '未入手'}</em></button>`; }).join('')}</div>`;
+  },
+  tabArmor() {
+    const tot = Object.keys(SERIES).map(sr => { const v = Object.values(G.eqA).filter(id => ARMORS[id].sr === sr).reduce((a, id) => a + armorVal(id, G.ar[id]), 0); return v ? SERIES[sr].t(v) : ''; }).filter(Boolean);
+    return `<p>部位ごとに1つ装備できる。${tot.length ? `<br><b class="num2">${tot.join('・')}</b>` : ''}</p>
+      <div class="arm"><span></span>${Object.values(SERIES).map(q => `<b style="color:${q.c}">${q.n}</b>`).join('')}
+      ${Object.keys(PARTS).map(p => `<b>${PARTS[p]}</b>` + Object.keys(SERIES).map(sr => { const id = p + '_' + sr, st = G.ar[id] || 0, on = G.eqA[p] === id;
+        return `<button class="acell ${on ? 'on' : ''}" style="--c:${SERIES[sr].c}" data-a="eqa" data-id="${id}" aria-pressed="${on}" aria-label="${ARMORS[id].n}" ${st ? '' : 'disabled'}>${icon(id)}${st ? this.stars(st) + `<small>${on ? '装備中' : armorVal(id, st) + '%'}</small>` : '<small>未入手</small>'}</button>`; }).join('')).join('')}</div>
+      <ul class="sets">${Object.keys(SERIES).map(sr => `<li class="${S.set === sr ? 'on' : ''}"><b style="color:${SERIES[sr].c}">${SERIES[sr].n}</b><span>${SERIES[sr].d}<br>${SERIES[sr].set}</span></li>`).join('')}</ul>`;
+  },
+  tabGacha() {
+    const box = (k, n, d, ics) => `<section class="mach"><div>${ics.map(i => icon(i)).join('')}</div><h3>${n}</h3><p>${d}</p>
+      <div class="two"><button data-a="buy" data-k="${k}" data-n="1" ${G.coins < PULL1 ? 'disabled' : ''}>1回<small>コイン ${PULL1}</small></button><button class="hot" data-a="buy" data-k="${k}" data-n="10" ${G.coins < PULL10 ? 'disabled' : ''}>10回<small>コイン ${PULL10}・銀以上1つ確定</small></button></div></section>`;
+    return `<p class="coinl">スターコイン <b>${G.coins}</b></p>
+      ${box('sk', 'スキルガチャ', '全8種。自動で発動する技', ['nova', 'meteor', 'freeze', 'slash'])}
+      ${box('ar', 'アーマーガチャ', '全12種。割合で効く防具', ['head_van', 'body_gua', 'arm_sco', 'leg_van'])}
+      <ul class="odds">${GRADES.map(g => `<li><span style="color:${g.c}">${g.n}</span><b>${Math.round(g.p * 100)}%</b><span>★+${g.star}</span></li>`).join('')}</ul>
+      <p class="hint">種類の出やすさはすべて同じ。同じものを引くと★が上がり、★5を超えたぶんは戦闘力に変わる。コインは目標達成で${COIN.goal}、大型個体で${COIN.elite}、ボスで${COIN.boss}もらえる（課金はありません）。</p>`;
+  },
+  buy(k, n) {
+    const R = pull(k, n); if (!R) return;
+    Snd.play('spin'); this.lastK = k;
+    const best = R.reduce((a, b) => b.gr.star > a.gr.star ? b : a).gr;
+    this.show(`<h2>${k === 'sk' ? 'スキルガチャ' : 'アーマーガチャ'}</h2><div class="press cap" style="--g:${best.c}"><span></span></div>`);
+    setTimeout(() => {
+      Snd.play(best.star > 1 ? 'rare' : 'item');
+      const nm = id => (SKILLS[id] || ARMORS[id]).n;
+      this.show(`<h2>結果</h2><div class="res ${n === 1 ? 'one' : ''}">${R.map((o, i) => `<div style="--c:${o.gr.c};animation-delay:${i * 60}ms">${icon(o.id, n === 1 ? 'lg' : '')}<b>${nm(o.id)}</b>${this.stars(o.now)}<em>${!o.was ? '新入手' : o.now > o.was ? `★${o.was}→${o.now}` : ''}${o.over ? ` 戦闘力 +${Math.round((1.08 ** o.over - 1) * 100)}%` : ''}</em></div>`).join('')}</div>
+        <button class="big" data-a="buy" data-k="${k}" data-n="${n}" ${G.coins < (n === 10 ? PULL10 : PULL1) ? 'disabled' : ''}>もう一度（所持コイン ${G.coins}）</button>
+        <button data-a="tab" data-id="${k === 'sk' ? 'skill' : 'armor'}">装備を見る</button><button data-a="tab" data-id="gacha" data-focus>ガチャに戻る</button>`);
+    }, 950);
+  },
+  evolve(it) {
+    if (!evolve(it)) return;
+    save(); Snd.play('win');
+    this.show(`<h2>武器進化</h2><div class="evoshow">${icon(it.id, 'lg')}<span>→</span>${icon(it.id + 'X', 'xl')}</div>
+      <p><b class="ename">${EVO[it.id].n}</b><br>${EVO[it.id].d}</p><p class="hint">圧縮ガチャで残れば、進化した姿のまま引き継がれる。</p>
+      <button class="big" data-a="close" data-focus>戦場に戻る</button><button data-a="tab" data-id="item">装備を見る</button>`);
   },
 
   pause() {
@@ -117,18 +175,18 @@ const UI = {
     this.show(`
       <h2>装備圧縮ガチャ</h2>
       <p>${G.items.length}個の装備を${Math.min(3, G.items.length)}個の上位装備に圧縮する。いまの戦闘力 <b class="num">${fmtLog(G.P)}</b> は必ず引き継がれ、結果に応じてさらに倍になる。</p>
-      <div class="slots">${G.items.map(i => `<button class="slot ${this.keep === i.id ? 'sel' : ''}" data-a="keep" data-id="${i.id}" style="--c:${rarColor(i.r)}" aria-label="${ITEMS[i.id].n}">${icon(i.id)}<em>${this.keep === i.id ? '確定' : rarName(i.r)}</em><b>Lv${i.lv}</b></button>`).join('')}</div>
-      <p class="hint">タップした1種類は必ず残る。ほかはレベルが高いほど残りやすい。</p>
+      <div class="slots">${G.items.map(i => `<button class="slot ${this.keep === i.id ? 'sel' : ''}" data-a="keep" data-id="${i.id}" style="--c:${rarColor(i.r)}" aria-label="${iname(i)}">${icon(iicon(i))}<em>${this.keep === i.id ? '確定' : rarName(i.r)}</em><b>Lv${i.lv}</b></button>`).join('')}</div>
+      <p class="hint">タップした1種類は必ず残る。ほかはレベルが高い武器と上位武器ほど残りやすい。スキルとアーマーは対象外で、必ず残る。</p>
       <ul class="odds">${ROLLS.map(r => `<li><span>${r.n}</span><b>${Math.round(r.p * 100)}%</b><span>力 ×${r.x}・レア度 +${r.up}</span></li>`).join('')}</ul>
       <button class="big" data-a="pull" data-focus>圧縮する</button>`);
   },
   pull() {
     const R = gacha(this.keep); Snd.play('spin');
-    this.show(`<h2>圧縮中</h2><div class="press">${R.old.map((i, k) => `<i style="--a:${k / R.old.length * 360}deg">${icon(i.id)}</i>`).join('')}<span></span></div>`);
+    this.show(`<h2>圧縮中</h2><div class="press">${R.old.map((i, k) => `<i style="--a:${k / R.old.length * 360}deg">${icon(iicon(i))}</i>`).join('')}<span></span></div>`);
     const step = k => {
       if (k < R.res.length) Snd.play(R.res[k].roll.x > 2 ? 'rare' : 'item');
       const done = k >= R.res.length;
-      this.show(`<h2>圧縮結果</h2><div class="cards">${R.res.map((i, j) => j <= k ? `<div class="card ${j === k ? 'pop' : ''}" style="--c:${rarColor(i.r)}">${icon(i.id, 'lg')}<span class="ct"><em>${i.roll.n}</em><b>${ITEMS[i.id].n}</b><span>レア度 ${rarName(i.r)}・性能段階 ${form(i)}</span></span><span class="mul">×${i.roll.x}<small>力</small></span></div>` : '<div class="card hid">?</div>').join('')}</div>
+      this.show(`<h2>圧縮結果</h2><div class="cards">${R.res.map((i, j) => j <= k ? `<div class="card ${j === k ? 'pop' : ''}" style="--c:${rarColor(i.r)}">${icon(iicon(i), 'lg')}<span class="ct"><em>${i.roll.n}</em><b>${iname(i)}</b><span>レア度 ${rarName(i.r)}・性能段階 ${form(i)}</span></span><span class="mul">×${i.roll.x}<small>力</small></span></div>` : '<div class="card hid">?</div>').join('')}</div>
         ${done ? `<p class="jump"><span>${fmtLog(R.before)}</span>→<b>${fmtLog(R.after)}</b></p><p>戦闘力の上昇に反応して、惑星の生物も強くなった。</p><button class="big" data-a="next" data-focus>セクター${G.sector + 2}へ降下</button>` : ''}`);
       if (!done) setTimeout(() => step(k + 1), 650); else Snd.play('win');
     };
@@ -144,6 +202,11 @@ const UI = {
         newGame(); startWave(true); save(); this.hide(); G.mode = 'play'; break;
       case 'cont': resume(loadSave()); this.hide(); G.mode = 'play'; break;
       case 'card': { const c = this.cards[+b.dataset.i]; if (!c) return; takeCard(c); Snd.play('item'); this.hide(); G.mode = 'play'; hero.inv = Math.max(hero.inv, .8); break; }
+      case 'tab': this.tab = b.dataset.id; this.drawInv(true); break;
+      case 'eqs': equipSkill(b.dataset.id); this.drawInv(); break;
+      case 'eqa': equipArmor(b.dataset.id); this.drawInv(); break;
+      case 'buy': this.buy(b.dataset.k, +b.dataset.n); break;
+      case 'evolve': this.evolve(item(this.sel)); break;
       case 'slot': this.sel = b.dataset.id; this.drawInv(); break;
       case 'enh': enhance(item(this.sel)); this.drawInv(); break;
       case 'enhall': enhanceAll(); this.drawInv(); break;
@@ -171,6 +234,7 @@ function setupInput() {
     if (/^Arrow|Space/.test(e.code) && G.mode === 'play') e.preventDefault();
     if (e.repeat) return;
     if (e.code === 'Escape' || e.code === 'KeyP') { if (G.mode === 'play') UI.pause(); else if (G.mode === 'pause' || G.mode === 'inv') { UI.hide(); G.mode = 'play'; } }
+    if (e.code === 'KeyG' && G.mode === 'play') UI.inv('gacha');
     if (e.code === 'KeyE') { if (G.mode === 'play') UI.inv(); else if (G.mode === 'inv') { UI.hide(); G.mode = 'play'; } }
     if (G.mode === 'reward' && /^Digit[123]$/.test(e.code)) { const c = document.querySelectorAll('#modal .card')[+e.code[5] - 1]; if (c) c.click(); }
   });
@@ -193,6 +257,7 @@ function setupInput() {
   cv.addEventListener('contextmenu', e => e.preventDefault());
   $('modal').addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) UI.act(b); });
   $('gear').addEventListener('click', () => { Snd.init(); UI.inv(); });
+  $('star').addEventListener('click', () => { Snd.init(); UI.inv('gacha'); });
   $('pause').addEventListener('click', () => { Snd.init(); UI.pause(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) UI.pause(); });
 }
@@ -203,6 +268,8 @@ async function boot() {
   try { Snd.on = localStorage.getItem('hoshikui-snd') !== '0'; } catch (e) {}
   resize(); addEventListener('resize', resize);
   newGame(); setupInput(); UI.title(); requestAnimationFrame(loop);
+  if ('serviceWorker' in navigator && navigator.serviceWorker.controller) // 新しい版が届いたら、タイトル画面にいるときだけ切り替える
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (G.mode === 'title') location.reload(); });
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => { $('off').hidden = false; }).catch(() => {});
   }

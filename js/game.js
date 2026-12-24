@@ -8,6 +8,7 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
 /* G = 進行状況。P（戦闘力）と T（敵の脅威度）は対数 */
 let G = null;
+let frozen = 0, AL = []; // 凍結の残り時刻 / 味方が出した攻撃（ブラックホール・隕石・回転光線）
 let hero, E, B, EB, GEM, FX, POP, ZN, BOLT, PICK;
 let view = { w: 390, h: 700, s: 1, dpr: 1 };
 let shake = 0, camX = 0, camY = 0, clock = 0, uid = 1;
@@ -17,18 +18,20 @@ function newGame() {
   G = {
     mode: 'title', sector: 0, wave: 0, t: 0, T: 1, P: 1, sx: 0, rb: 0, items: [], gems: 0,
     goals: [], goalN: 0, rec: {}, bossN: 0, hp: 1, kills: 0, time: 0, deaths: 0, queue: [], flags: {},
+    coins: 10, sk: {}, ar: {}, eqS: [], eqA: {}, // スターガチャの持ち物
   };
   G.items.push({ id: 'blaster', r: 0, lv: 1, pw: 1 });
   recompute();
   resetField();
 }
 function resetField() {
-  hero = { x: 0, y: 0, vx: 0, vy: 0, face: 1, inv: 0, lastHurt: -99, bob: 0, cds: {}, ang: 0, r: 11 };
+  hero = { x: 0, y: 0, vx: 0, vy: 0, face: 1, inv: 0, lastHurt: -99, bob: 0, cds: {}, ang: 0, r: 11, sk: {}, od: 0, bar: 0, drone: 0, dcd: 0 };
+  frozen = 0; AL = [];
   E = []; B = []; EB = []; GEM = []; FX = []; POP = []; ZN = []; BOLT = []; PICK = [];
 }
 
 /* ---------- 戦闘力の集計（アイテムが変わったときだけ計算する） ---------- */
-const S = { A: 10, wm: 1, form: {}, rate: 1, speed: 150, mag: 60, regen: .004, guard: 0, crit: .05 };
+const S = { A: 10, wm: 1, form: {}, rate: 1, speed: 150, mag: 60, regen: .004, guard: 0, crit: .05, dmg: 1, cdr: 1, set: null };
 function form(it) { return Math.min(6, 1 + it.r + Math.floor((it.lv - 1) / 4)); }
 function item(id) { return G.items.find(i => i.id === id); }
 function recompute() {
@@ -53,6 +56,15 @@ function recompute() {
   S.regen = .004 + f('nano') * .0045;
   S.guard = f('armor') * .075;
   S.crit = .05 + f('lens') * .06;
+  // アーマー：戦闘力には含めず、割合で効く
+  const sum = { van: 0, gua: 0, sco: 0 }, cnt = { van: 0, gua: 0, sco: 0 };
+  for (const part in G.eqA) { const id = G.eqA[part]; if (!G.ar[id]) continue; const sr = ARMORS[id].sr; sum[sr] += armorVal(id, G.ar[id]); cnt[sr]++; }
+  S.set = Object.keys(cnt).find(k => cnt[k] === 4) || null;
+  S.dmg = 1 + sum.van / 100;
+  S.guard = 1 - (1 - S.guard) * (1 - sum.gua / 100);
+  S.speed *= 1 + sum.sco / 100;
+  S.cdr = 1 - sum.sco / 100;
+  if (S.set === 'van') S.rate *= 1.25;
   S.val = {};
   for (const i of G.items) S.val[i.id] = Math.pow(10, i.pw - sx) * S.wm;
 }
@@ -62,7 +74,12 @@ function gainPower(fn) {
   G.T += .72 * (G.P - before);
   return G.P - before;
 }
-function difficulty() { const w = G.sector * WAVES + G.wave; return -.12 + .52 * (1 - Math.exp(-w / 9)) + .004 * w; }
+function difficulty() {
+  const w = G.sector * WAVES + G.wave;
+  // 進化やスターガチャは戦闘力の数字に出にくい強さなので、そのぶんの敵の伸びをここで足す（効果より小さめ）
+  const evo = G.items.filter(i => i.evo).length, stars = [G.sk, G.ar].reduce((s, b) => s + Object.values(b).reduce((x, y) => x + y, 0), 0);
+  return -.12 + .52 * (1 - Math.exp(-w / 9)) + .005 * Math.min(w, 60) + .05 * evo + .38 * Math.min(1, stars / 100);
+}
 
 /* ---------- 進行 ---------- */
 function startWave(retry) {
@@ -106,7 +123,7 @@ function spawn(id, o = {}) {
     id, f, gen, hp, mhp: hp, lg, al: G.T, atk: f.atk * (o.elite ? 1.6 : 1) * (1 + .05 * Math.min(gen, 8)),
     x: o.x !== undefined ? o.x : hero.x + Math.cos(a) * R, y: o.y !== undefined ? o.y : hero.y + Math.sin(a) * R,
     r: f.r * big, h: f.h * big, sp: f.sp * (o.elite ? .85 : 1) * rnd(.9, 1.1), kx: 0, ky: 0, fl: 0, ph: rnd(TAU),
-    cd: rnd(1, 3), st: 0, cs: 0, cc: 0, cf: 0, bid: 0, elite: !!o.elite, boss: !!o.boss, dead: false, slow: 0, face: 1,
+    cd: rnd(1, 3), st: 0, cs: 0, cc: 0, cl: 0, bid: 0, elite: !!o.elite, boss: !!o.boss, dead: false, slow: 0, face: 1,
   };
   E.push(e);
   return e;
@@ -175,7 +192,7 @@ function addGoal() {
 function progress(k, n, id) {
   for (const g of G.goals) if (g.k === k && !g.done && (k !== 'head' || g.id === id)) {
     g.v = k === 'safe' && n < 0 ? 0 : g.v + n;
-    if (g.v >= g.need) { g.done = true; G.queue.push('goal'); }
+    if (g.v >= g.need) { g.done = true; G.coins += COIN.goal; G.queue.push('goal'); }
   }
 }
 
@@ -220,6 +237,46 @@ function enhanceAll() {
 }
 function canEnhance() { return G.items.some(i => G.gems >= upCost(i)); }
 
+/* ---------- 上位武器への進化 ---------- */
+const evoReady = it => !!ITEMS[it.id].w && !it.evo && it.lv >= EVO_LV;
+function canEvolve(it) { return evoReady(it) && G.gems >= EVO_COST; }
+function evolve(it) {
+  if (!canEvolve(it)) return false;
+  G.gems -= EVO_COST;
+  gainPower(() => { it.evo = true; it.pw += Math.log10(1.5); });
+  return true;
+}
+
+/* ---------- スターガチャ ---------- */
+function pull(kind, n) { // kind: 'sk' スキル / 'ar' アーマー
+  const cost = n === 10 ? PULL10 : PULL1;
+  if (G.coins < cost) return null;
+  G.coins -= cost;
+  const ids = Object.keys(kind === 'sk' ? SKILLS : ARMORS), bag = G[kind], out = [];
+  for (let k = 0; k < n; k++) {
+    const id = pick(ids);
+    let r = rnd(), gr = GRADES[GRADES.length - 1];
+    for (const q of GRADES) { r -= q.p; if (r <= 0) { gr = q; break; } }
+    if (n === 10 && k === 9 && gr.star === 1 && !out.some(o => o.gr.star > 1)) gr = GRADES[1]; // 10連は銀以上を1つ保証
+    const was = bag[id] || 0, now = Math.min(MAX_STAR, was + gr.star), over = was + gr.star - now;
+    bag[id] = now;
+    if (over) gainPower(() => { for (const i of G.items) i.pw += over * Math.log10(1.08); });
+    if (!was) { // 空きがあれば自動で装備
+      if (kind === 'sk') { if (G.eqS.length < SK_SLOTS) G.eqS.push(id); }
+      else if (!G.eqA[ARMORS[id].part]) G.eqA[ARMORS[id].part] = id;
+    }
+    out.push({ id, gr, was, now, over });
+  }
+  recompute(); save();
+  return out;
+}
+function equipSkill(id) {
+  if (!G.sk[id]) return;
+  const k = G.eqS.indexOf(id);
+  if (k >= 0) G.eqS.splice(k, 1); else { if (G.eqS.length >= SK_SLOTS) G.eqS.shift(); G.eqS.push(id); }
+}
+function equipArmor(id) { if (!G.ar[id]) return; const p = ARMORS[id].part; if (G.eqA[p] === id) delete G.eqA[p]; else G.eqA[p] = id; recompute(); }
+
 /* ---------- 圧縮ガチャ：合計の戦闘力はそのまま、少数の上位アイテムに作り直す ---------- */
 const ROLLS = [
   { p: .62, up: 1, x: 2,  n: '圧縮成功' },
@@ -228,7 +285,7 @@ const ROLLS = [
 ];
 function gacha(keepId) {
   const old = G.items, before = G.P, n = Math.min(3, old.length);
-  const bag = old.map(i => ({ i, w: 1 + i.lv }));
+  const bag = old.map(i => ({ i, w: (1 + i.lv) * (i.evo ? 2 : 1) }));
   const got = [];
   const take = f => {
     const c = bag.filter(f); if (!c.length) return;
@@ -242,15 +299,15 @@ function gacha(keepId) {
   const res = got.map(i => {
     let r = rnd(), roll = ROLLS[0];
     for (const q of ROLLS) { r -= q.p; if (r <= 0) { roll = q; break; } }
-    return { id: i.id, roll, r: G.rb + roll.up, pw: before - Math.log10(n) + Math.log10(roll.x) };
+    return { id: i.id, evo: i.evo, roll, r: G.rb + roll.up, pw: before - Math.log10(n) + Math.log10(roll.x) };
   });
-  gainPower(() => { G.items = res.map(q => ({ id: q.id, r: Math.max(q.r, maxR), lv: 1, pw: q.pw })); });
+  gainPower(() => { G.items = res.map(q => ({ id: q.id, evo: q.evo, r: Math.max(q.r, maxR), lv: 1, pw: q.pw })); });
   G.rb++;
   return { before, after: G.P, res: G.items.map((it, k) => ({ ...it, roll: res[k].roll })), old };
 }
 function nextSector() {
   G.sector++; G.wave = 0; G.hp = 1; Snd.boss = false;
-  E = []; EB = []; ZN = []; B = [];
+  E = []; EB = []; ZN = []; B = []; AL = [];
   startWave();
   G.mode = 'play';
 }
@@ -258,8 +315,8 @@ function nextSector() {
 /* ---------- セーブ ---------- */
 function save() {
   try {
-    const { sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths } = G;
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths }));
+    const { sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA } = G;
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA }));
   } catch (e) { /* 保存できない環境でも遊べる */ }
 }
 function loadSave() {
@@ -307,7 +364,7 @@ function nearest(range, skip) {
 function hit(e, dmg, kx = 0, ky = 0) {
   if (e.dead) return;
   const cr = rnd() < S.crit;
-  dmg *= rnd(.88, 1.12) * (cr ? 2.2 : 1);
+  dmg *= S.dmg * rnd(.88, 1.12) * (cr ? 2.2 : 1);
   e.hp -= dmg; if (e.fl < (e.boss ? -.3 : -.1)) e.fl = e.boss ? .05 : .08;
   const kb = e.boss ? 0 : e.elite ? .15 : 1;
   e.kx += kx * kb; e.ky += ky * kb;
@@ -326,7 +383,7 @@ function kill(e) {
   if (e.boss) return bossDown(e);
   Snd.play('kill');
   if (e.elite) {
-    PICK.push({ k: 'box', x: e.x, y: e.y });
+    PICK.push({ k: 'box', x: e.x, y: e.y }); G.coins += COIN.elite;
     for (let i = 0; i < 12; i++) gem(e.x + rnd(-40, 40), e.y + rnd(-40, 40), 1);
     shake = 6; Snd.play('boom');
   } else {
@@ -339,7 +396,7 @@ function kill(e) {
 }
 function bossDown(e) {
   G.rec[e.id] = { gen: e.gen, sector: G.sector, lg: e.lg, kills: (G.rec[e.id] ? G.rec[e.id].kills : 0) + 1 };
-  G.bossN++; G.flags.won = 2.2; EB = []; ZN = [];
+  G.bossN++; G.flags.won = 2.2; G.coins += COIN.boss; EB = []; ZN = [];
   for (const o of E) if (!o.dead) { o.dead = true; burst(o.x, o.y, 4, 120); gem(o.x, o.y, 1); }
   for (const g of GEM) g.pull = true;
   shake = 14; Snd.play('boom'); Snd.play('win');
@@ -356,11 +413,14 @@ function burst(x, y, n, sp) {
   }
 }
 function hurt(frac, al) {
-  if (hero.inv > 0 || G.flags.won) return;
+  if (hero.inv > 0 || hero.bar > clock || G.flags.won) return;
   const d = frac * Math.pow(10, al - G.P) * (1 - S.guard);
-  G.hp -= d; hero.inv = .45; hero.lastHurt = clock; shake = Math.max(shake, 5);
+  G.hp -= d; hero.inv = S.set === 'sco' ? .9 : .45; hero.lastHurt = clock; shake = Math.max(shake, 5);
   progress('safe', -1); Snd.play('hurt');
   POP.push({ x: hero.x, y: hero.y - 34, t: .8, s: '-' + fmtLog(G.P + 1 + Math.log10(Math.max(d, 1e-9))), c: 2 });
+  if (G.hp <= 0 && S.set === 'gua' && !G.flags.saved) {
+    G.flags.saved = true; G.hp = .4; hero.bar = clock + 2.5; UI.banner('new', 'ガーディアン発動', '復活', 'このウェーブではもう発動しない'); Snd.play('rare'); return;
+  }
   if (G.hp <= 0) { G.hp = 0; G.mode = 'dead'; Snd.play('boom'); UI.dead(); }
 }
 function explode(x, y, r, dmg) {
@@ -370,8 +430,9 @@ function explode(x, y, r, dmg) {
 
 /* ---------- 武器 ---------- */
 function weapons(dt) {
-  const F = S.form, V = S.val, cd = hero.cds;
-  const ready = (id, t) => { if (!F[id]) return false; cd[id] = (cd[id] || 0) - dt * S.rate; if (cd[id] > 0) return false; cd[id] = t; return true; };
+  const F = S.form, V = S.val, cd = hero.cds, X = {}, rate = S.rate * (hero.od > clock ? 1.6 : 1);
+  for (const i of G.items) X[i.id] = i.evo;
+  const ready = (id, t) => { if (id !== 'hole' && !F[id]) return false; cd[id] = (cd[id] || 0) - dt * rate; if (cd[id] > 0) return false; cd[id] = t; return true; };
   const add = b => { if (B.length < MAX_B) { b.bid = uid++; B.push(b); } };
 
   if (ready('blaster', .5)) {
@@ -380,13 +441,13 @@ function weapons(dt) {
       const f = F.blaster, n = [1, 2, 2, 3, 4, 5][f - 1], a0 = Math.atan2(t.y - hero.y, t.x - hero.x);
       for (let i = 0; i < n; i++) {
         const a = a0 + (i - (n - 1) / 2) * .13;
-        add({ k: 'shot', x: hero.x, y: hero.y - 6, vx: Math.cos(a) * 540, vy: Math.sin(a) * 540, t: .95, dmg: V.blaster * 1.05, p: f >= 3 ? 2 : 1, r: 6 });
+        add({ k: 'shot', x: hero.x, y: hero.y - 6, vx: Math.cos(a) * 540, vy: Math.sin(a) * 540, t: .95, dmg: V.blaster * 1.05, p: X.blaster ? 4 : f >= 3 ? 2 : 1, r: X.blaster ? 10 : 6, evo: X.blaster });
       }
       Snd.play('shot');
     } else cd.blaster = .1;
   }
   if (F.saber) {
-    hero.ang += dt * 3.3 * Math.sqrt(S.rate);
+    hero.ang += dt * 3.3 * Math.sqrt(rate);
     const n = 1 + F.saber, R = 58 + F.saber * 6;
     for (let i = 0; i < n; i++) {
       const a = hero.ang + i / n * TAU;
@@ -395,13 +456,17 @@ function weapons(dt) {
         hit(e, V.saber * .8, Math.cos(a) * 110, Math.sin(a) * 110);
       });
     }
+    if (X.saber) for (let i = 0; i < n; i++) {
+      const a = -hero.ang * .8 + i / n * TAU, q = R + 44;
+      near(hero.x + Math.cos(a) * q, hero.y + Math.sin(a) * q, 20, e => { if (e.cs > clock) return; e.cs = clock + .32; hit(e, V.saber * .8, Math.cos(a) * 60, Math.sin(a) * 60); });
+    }
   }
   if (ready('missile', 1.7)) {
     const n = Math.min(5, F.missile), seen = [];
     for (let i = 0; i < n; i++) {
       const t = i === 0 ? nearest(420) : pick(E); if (!t || t.dead) continue; seen.push(t);
       const a = rnd(TAU);
-      add({ k: 'missile', x: hero.x, y: hero.y - 10, vx: Math.cos(a) * 120, vy: Math.sin(a) * 120, t: 2.4, dmg: V.missile * 1.35, p: 1, r: 8, tg: t, R: 46 + F.missile * 7 });
+      add({ k: 'missile', x: hero.x, y: hero.y - 10, vx: Math.cos(a) * 120, vy: Math.sin(a) * 120, t: 2.4, dmg: V.missile * 1.35, p: 1, r: 8, tg: t, R: 46 + F.missile * 7, evo: X.missile });
     }
   }
   if (ready('coil', 1.15)) {
@@ -412,12 +477,18 @@ function weapons(dt) {
       const e = c.splice(Math.floor(rnd(c.length)), 1)[0];
       BOLT.push({ x: e.x, y: e.y, t: .16 });
       hit(e, V.coil * 1.7);
+      if (X.coil) { let from = e, m = 3; near(e.x, e.y, 105, o => { if (o === e || o.dead) return; BOLT.push({ x: from.x, y: from.y, x2: o.x, y2: o.y, t: .2 }); o.slow = clock + .6; hit(o, V.coil * .8); from = o; return --m <= 0; }); }
     }
   }
   if (ready('field', .4)) near(hero.x, hero.y, fieldR(), (e, dx, dy) => { e.slow = clock + .5; hit(e, V.field * .42); });
+  if (X.field && ready('hole', 3.2)) {
+    const t = nearest(300);
+    if (t) AL.push({ k: 'hole', x: t.x, y: t.y, r: 105 + F.field * 5, t: 2.2, t0: 2.2, tick: 0, dmg: V.field * .6 }); else cd.hole = .3;
+  }
   if (ready('laser', 2.1)) {
     const t = nearest(480);
     if (!t) cd.laser = .2;
+    else if (X.laser) { AL.push({ k: 'sweep', a: Math.atan2(t.y - hero.y, t.x - hero.x) - .5, n: F.laser >= 5 ? 4 : F.laser >= 3 ? 3 : 2, w: 13 + F.laser * 3, t: 1.1, t0: 1.1, tick: 0, dmg: V.laser * 1.15 }); Snd.play('shot'); }
     else {
       const f = F.laser, n = f >= 6 ? 4 : f >= 4 ? 2 : 1, wd = 13 + f * 3, a0 = Math.atan2(t.y - hero.y, t.x - hero.x);
       for (let i = 0; i < n; i++) {
@@ -436,11 +507,64 @@ function weapons(dt) {
     const a0 = t ? Math.atan2(t.y - hero.y, t.x - hero.x) : rnd(TAU);
     for (let i = 0; i < n; i++) {
       const a = a0 + i / n * TAU;
-      add({ k: 'chakram', x: hero.x, y: hero.y, vx: Math.cos(a) * 400, vy: Math.sin(a) * 400, t: 1.5, dmg: V.chakram * .95, p: 999, r: 16 + F.chakram, age: 0 });
+      add({ k: 'chakram', x: hero.x, y: hero.y, vx: Math.cos(a) * 400, vy: Math.sin(a) * 400, t: X.chakram ? 3.4 : 1.5, dmg: V.chakram * (X.chakram ? 1.2 : .95), p: 999, r: 16 + F.chakram + (X.chakram ? 5 : 0), age: 0, evo: X.chakram, bn: X.chakram ? 6 : 0, tg: X.chakram ? (pick(E) || null) : null });
     }
   }
 }
-function fieldR() { return 58 + S.form.field * 9; }
+function fieldR() { return (58 + S.form.field * 9) * (item('field').evo ? 1.2 : 1); }
+
+/* 線上の敵すべてに当てる。len は前方、back は後方の長さ */
+function beamHit(x, y, a, len, back, w, fn) {
+  const ux = Math.cos(a), uy = Math.sin(a);
+  for (const e of E) { if (e.dead) continue; const dx = e.x - x, dy = e.y - y, l = dx * ux + dy * uy; if (l > -back && l < len && Math.abs(dx * uy - dy * ux) < w + e.r) fn(e, ux, uy); }
+}
+function allies(dt) {
+  for (const a of AL) {
+    a.t -= dt; a.tick -= dt;
+    if (a.k === 'hole') {
+      near(a.x, a.y, a.r, (e, dx, dy) => { if (e.boss) return; const d = Math.hypot(dx, dy) || 1, p = Math.min(d, (e.elite ? 40 : 190) * dt); e.x -= dx / d * p; e.y -= dy / d * p; });
+      if (a.tick <= 0) { a.tick = .25; near(a.x, a.y, a.r, e => { hit(e, a.dmg); }); }
+    } else if (a.k === 'sweep') {
+      a.a += dt * 2.7;
+      if (a.tick <= 0) { a.tick = .08; for (let i = 0; i < a.n; i++) beamHit(hero.x, hero.y, a.a + i / a.n * TAU, 560, 0, a.w, (e, ux, uy) => { if (e.cl > clock) return; e.cl = clock + .3; hit(e, a.dmg, ux * 40, uy * 40); }); }
+    } else if (a.k === 'meteor' && a.t <= 0) { explode(a.x, a.y, a.r, a.dmg); Snd.play('kill'); shake = Math.max(shake, 3); }
+  }
+}
+
+/* ---------- スキル（自動発動） ---------- */
+function skills(dt) {
+  for (const id of G.eqS) {
+    const st = G.sk[id], cd = hero.sk[id] === undefined ? 2 : hero.sk[id] - dt;
+    hero.sk[id] = cd;
+    if (cd > 0 || !castSkill(id, S.A * (1 + (st - 1) * .25), st)) continue;
+    hero.sk[id] = skillCd(id);
+  }
+  if (hero.drone > clock) {
+    hero.dcd -= dt;
+    if (hero.dcd <= 0) {
+      hero.dcd = .2; const x = hero.x + Math.cos(clock * 2) * 34, y = hero.y - 34 + Math.sin(clock * 3) * 6, t = nearest(380);
+      if (t && B.length < MAX_B) { const a = Math.atan2(t.y - y, t.x - x); B.push({ k: 'shot', x, y, vx: Math.cos(a) * 540, vy: Math.sin(a) * 540, t: .9, dmg: S.A * .4 * (1 + (G.sk.sdrone - 1) * .25), p: 1, r: 6, bid: uid++ }); }
+    }
+  }
+}
+function skillCd(id) { return SKILLS[id].cd * (1 - (G.sk[id] - 1) * .05) * S.cdr; }
+function castSkill(id, P, st) { // 使う場面でなければ false を返して待つ
+  const t = nearest(330);
+  if (id === 'heal') { if (G.hp > .7) return false; G.hp = Math.min(1, G.hp + .2 + st * .04); burst(hero.x, hero.y, 14, 90); }
+  else if (!t) return false;
+  else if (id === 'barrier') { if (Math.hypot(t.x - hero.x, t.y - hero.y) > 95 && !EB.length) return false; hero.bar = clock + 2 + st * .3; }
+  else if (id === 'nova') { FX.push({ ring: 210, x: hero.x, y: hero.y, t: .45, t0: .45, c: '#ffe14d' }); explode(hero.x, hero.y, 200, P * 4); shake = Math.max(shake, 5); Snd.play('boom'); }
+  else if (id === 'freeze') { frozen = clock + 2 + st * .25; FX.push({ ring: 420, x: hero.x, y: hero.y, t: .5, t0: .5, c: '#7deaf0' }); }
+  else if (id === 'meteor') for (let i = 0; i < 6 + st; i++) { const e = pick(E); AL.push({ k: 'meteor', x: e.x + rnd(-20, 20), y: e.y + rnd(-20, 20), r: 62, t: .5 + i * .12, tick: 0, dmg: P * 2.2 }); }
+  else if (id === 'overdrive') hero.od = clock + 5;
+  else if (id === 'sdrone') hero.drone = clock + 8;
+  else if (id === 'slash') {
+    const a = Math.atan2(t.y - hero.y, t.x - hero.x);
+    for (const q of [a, a + Math.PI]) FX.push({ beam: 700, x: hero.x, y: hero.y, a: q, w: 26, t: .32, t0: .32, c: '#b57bff' });
+    beamHit(hero.x, hero.y, a, 700, 700, 34, (e, ux, uy) => hit(e, P * 4.5, ux * 80, uy * 80)); shake = Math.max(shake, 5); Snd.play('boom');
+  }
+  return true;
+}
 
 function bullets(dt) {
   for (const b of B) {
@@ -450,6 +574,14 @@ function bullets(dt) {
       if (b.tg) {
         const dx = b.tg.x - b.x, dy = b.tg.y - b.y, d = Math.hypot(dx, dy) || 1, q = Math.min(1, dt * 6);
         b.vx += (dx / d * 400 - b.vx) * q; b.vy += (dy / d * 400 - b.vy) * q;
+      }
+    } else if (b.bn > 0) { // ブラッドムーン：敵から敵へ
+      if (!b.tg || b.tg.dead) b.tg = nearest(420);
+      if (!b.tg) b.bn = 0;
+      else {
+        const dx = b.tg.x - b.x, dy = b.tg.y - b.y, d = Math.hypot(dx, dy) || 1, q = Math.min(1, dt * 12);
+        b.vx += (dx / d * 520 - b.vx) * q; b.vy += (dy / d * 520 - b.vy) * q;
+        if (d < b.r + b.tg.r) { b.bn--; const was = b.tg; b.tg = null; near(b.x, b.y, 170, e => { if (e !== was) { b.tg = e; return rnd() < .4; } }); }
       }
     } else if (b.k === 'chakram') {
       b.age += dt;
@@ -464,8 +596,13 @@ function bullets(dt) {
       if (b.k === 'chakram') { if (e.cc > clock) return; e.cc = clock + .25; hit(e, b.dmg, b.vx * .15, b.vy * .15); return; }
       if (e.bid === b.bid) return;
       e.bid = b.bid;
-      if (b.k === 'missile') { explode(b.x, b.y, b.R, b.dmg); b.t = 0; return true; }
+      if (b.k === 'missile') { 
+        explode(b.x, b.y, b.R, b.dmg); b.t = 0;
+        if (b.evo) for (let i = 0; i < 3 && B.length < MAX_B; i++) { const a = rnd(TAU); B.push({ k: 'missile', mini: true, x: b.x, y: b.y, vx: Math.cos(a) * 260, vy: Math.sin(a) * 260, t: 1.2, dmg: b.dmg * .4, p: 1, r: 7, tg: pick(E), R: b.R * .7, bid: uid++ }); }
+        return true;
+      }
       hit(e, b.dmg, b.vx * .16, b.vy * .16);
+      if (b.evo && b.k === 'shot') explode(b.x, b.y, 40, b.dmg * .4);
       if (--b.p <= 0) { b.t = 0; return true; }
     });
   }
@@ -486,7 +623,9 @@ function foes(dt) {
       const a = Math.atan2(input.y, input.x) + rnd(-1.1, 1.1), R = far - 150;
       if (e.boss || input.x || input.y) { e.x = hero.x + Math.cos(a) * R; e.y = hero.y + Math.sin(a) * R; }
     }
-    e.fl -= dt; e.cd -= dt;
+    e.fl -= dt;
+    if (frozen > clock && !e.boss) continue;
+    e.cd -= dt;
     let mx = dx, my = dy, sp = e.sp;
     if (e.boss) { const m = bossAI(e, dt, dx, dy, d); mx = m[0]; my = m[1]; sp = m[2]; }
     else switch (e.f.ai) {
@@ -564,7 +703,7 @@ function update(dt) {
   buildGrid();
   foes(dt);
   if (G.mode !== 'play') return;
-  if (!G.flags.won) weapons(dt);
+  if (!G.flags.won) { weapons(dt); skills(dt); allies(dt); }
   bullets(dt);
   if (G.mode !== 'play') return;
 
@@ -587,7 +726,7 @@ function update(dt) {
   for (const b of BOLT) b.t -= dt;
 
   compact(E, e => !e.dead); compact(B, b => b.t > 0); compact(EB, b => b.t > 0); compact(ZN, z => z.t > 0);
-  compact(GEM, g => !g.got); compact(PICK, p => !p.got); compact(FX, f => f.t > 0); compact(POP, p => p.t > 0); compact(BOLT, b => b.t > 0);
+  compact(GEM, g => !g.got); compact(PICK, p => !p.got); compact(FX, f => f.t > 0); compact(POP, p => p.t > 0); compact(BOLT, b => b.t > 0); compact(AL, a => a.t > 0);
   if (G.goals.some(g => g.done)) { G.goals = G.goals.filter(g => !g.done); while (G.goals.length < 2) addGoal(); }
   if (G.mode === 'play' && G.queue.length && !G.flags.won) { const why = G.queue.shift(); G.mode = 'reward'; UI.reward(why); }
 }
@@ -623,6 +762,12 @@ function draw() {
   for (const q of ZN) { cx.fillStyle = 'rgba(255,70,70,.18)'; cx.strokeStyle = '#ff5d57'; cx.lineWidth = 2; cx.beginPath(); cx.arc(q.x, q.y, q.r, 0, TAU); cx.fill(); cx.stroke(); cx.fillStyle = 'rgba(255,70,70,.35)'; cx.beginPath(); cx.arc(q.x, q.y, q.r * clamp(1 - q.t / q.t0, 0, 1), 0, TAU); cx.fill(); }
   if (S.form.field) { const r = fieldR(); cx.fillStyle = 'rgba(181,123,255,.13)'; cx.strokeStyle = 'rgba(181,123,255,.6)'; cx.lineWidth = 2; cx.beginPath(); cx.arc(hero.x, hero.y, r + Math.sin(clock * 6) * 3, 0, TAU); cx.fill(); cx.stroke(); }
 
+  for (const a of AL) if (a.k === 'hole') {
+    const q = Math.min(1, (a.t0 - a.t) * 5, a.t * 4), R0 = a.r * q;
+    cx.fillStyle = 'rgba(20,6,34,.55)'; dot(a.x, a.y, R0); cx.lineWidth = 4;
+    for (let i = 0; i < 3; i++) { cx.strokeStyle = ['#ff8a3c', '#b57bff', '#ff5d57'][i]; const s0 = clock * (5 + i) + i * 2; cx.beginPath(); cx.arc(a.x, a.y, R0 * (.45 + i * .25), s0, s0 + 3.6); cx.stroke(); }
+    cx.fillStyle = '#08030f'; dot(a.x, a.y, R0 * .34);
+  }
   for (const g of GEM) { if (g.x < L || g.x > R || g.y < U || g.y > D) continue; cx.fillStyle = '#140c22'; cx.fillRect(g.x - 4, g.y - 6, 8, 12); cx.fillStyle = g.v > 3 ? '#ffe14d' : '#7deaf0'; cx.fillRect(g.x - 2.5, g.y - 4.5, 5, 9); cx.fillStyle = '#fff'; cx.fillRect(g.x - 2.5, g.y - 4.5, 2, 3); }
   for (const p of PICK) pickup(p);
 
@@ -640,18 +785,29 @@ function draw() {
     if (e.elite) { cx.fillStyle = '#140c22'; cx.fillRect(e.x - 26, e.y - e.h * .6 - 8, 52, 6); cx.fillStyle = '#ff5d57'; cx.fillRect(e.x - 25, e.y - e.h * .6 - 7, 50 * clamp(e.hp / e.mhp, 0, 1), 4); }
   }
   if (!drawn) drawHero();
+  if (frozen > clock) { cx.fillStyle = 'rgba(125,234,240,.42)'; for (const e of vis) if (!e.boss) { cx.fillRect(e.x - e.r * 1.1, e.y + e.r * .9 - e.h * .9, e.r * 2.2, e.h * .92); } }
+  const ico = {}; for (const i of G.items) ico[i.id] = iicon(i);
 
-  if (S.form.saber) { const n = 1 + S.form.saber, r = 58 + S.form.saber * 6; for (let i = 0; i < n; i++) { const a = hero.ang + i / n * TAU; cx.save(); cx.translate(hero.x + Math.cos(a) * r, hero.y + Math.sin(a) * r); cx.rotate(a + Math.PI * .75 + .5); cx.drawImage(_spr.saber, -15, -15, 30, 30); cx.restore(); } }
+  if (S.form.saber) { const n = 1 + S.form.saber, r = 58 + S.form.saber * 6; for (let i = 0; i < n; i++) { const a = hero.ang + i / n * TAU; cx.save(); cx.translate(hero.x + Math.cos(a) * r, hero.y + Math.sin(a) * r); cx.rotate(a + Math.PI * .75 + .5); cx.drawImage(_spr[ico.saber], -15, -15, 30, 30); cx.restore(); }
+    if (ico.saber === 'saberX') for (let i = 0; i < n; i++) { const a = -hero.ang * .8 + i / n * TAU; cx.save(); cx.translate(hero.x + Math.cos(a) * (r + 44), hero.y + Math.sin(a) * (r + 44)); cx.rotate(a - Math.PI * .25); cx.drawImage(_spr.saberX, -20, -20, 40, 40); cx.restore(); } }
   for (const b of B) {
-    if (b.k === 'shot') { const l = 540, ux = b.vx / l, uy = b.vy / l; cx.strokeStyle = '#38a8c8'; cx.lineWidth = 7; line(b.x - ux * 14, b.y - uy * 14, b.x, b.y); cx.strokeStyle = '#eaffff'; cx.lineWidth = 3; line(b.x - ux * 11, b.y - uy * 11, b.x, b.y); }
-    else { cx.save(); cx.translate(b.x, b.y); const m = b.k === 'missile'; cx.rotate(m ? Math.atan2(b.vy, b.vx) + Math.PI / 4 : clock * 16); const q = m ? 11 : b.r + 3; cx.drawImage(_spr[b.k], -q, -q, q * 2, q * 2); cx.restore(); }
+    if (b.k === 'shot' && b.evo) { const ux = b.vx / 540, uy = b.vy / 540; cx.strokeStyle = '#ff6b3c'; cx.lineWidth = 15; line(b.x - ux * 24, b.y - uy * 24, b.x, b.y); cx.strokeStyle = '#ffcf4d'; cx.lineWidth = 9; line(b.x - ux * 18, b.y - uy * 18, b.x, b.y); cx.fillStyle = '#fff'; dot(b.x, b.y, 5); }
+    else if (b.k === 'shot') { const l = 540, ux = b.vx / l, uy = b.vy / l; cx.strokeStyle = '#38a8c8'; cx.lineWidth = 7; line(b.x - ux * 14, b.y - uy * 14, b.x, b.y); cx.strokeStyle = '#eaffff'; cx.lineWidth = 3; line(b.x - ux * 11, b.y - uy * 11, b.x, b.y); }
+    else { cx.save(); cx.translate(b.x, b.y); const m = b.k === 'missile'; cx.rotate(m ? Math.atan2(b.vy, b.vx) + Math.PI / 4 : clock * 16); const q = m ? (b.mini ? 8 : b.evo ? 15 : 11) : b.r + 3; cx.drawImage(_spr[b.k + (b.evo || b.mini ? 'X' : '')], -q, -q, q * 2, q * 2); cx.restore(); }
   }
   for (const b of EB) { cx.fillStyle = '#140c22'; dot(b.x, b.y, b.r + 2); cx.fillStyle = '#ff5d57'; dot(b.x, b.y, b.r); cx.fillStyle = '#ffe9c0'; dot(b.x, b.y, b.r * .45); }
   cx.lineJoin = 'bevel';
-  for (const b of BOLT) { for (const [c, lw] of [['#ffe14d', 6], ['#fff', 2]]) { cx.strokeStyle = c; cx.lineWidth = lw; cx.beginPath(); let x = b.x, y = b.y; cx.moveTo(x, y); for (let i = 1; i < 7; i++) cx.lineTo(b.x + ((i * 37 + Math.floor(b.x)) % 23 - 11), y -= 44); cx.stroke(); } }
+  for (const a of AL) {
+    if (a.k === 'sweep') { const q = Math.min(1, a.t * 5, (a.t0 - a.t) * 8); for (let i = 0; i < a.n; i++) { const g = a.a + i / a.n * TAU; for (const [c, m] of [['rgba(255,93,87,.4)', 2.1], ['#ff8a3c', 1.2], ['#fff', .5]]) { cx.strokeStyle = c; cx.lineWidth = a.w * m * q + .5; line(hero.x, hero.y - 6, hero.x + Math.cos(g) * 560, hero.y - 6 + Math.sin(g) * 560); } } }
+    else if (a.k === 'meteor' && a.t < .5) { cx.strokeStyle = 'rgba(255,138,60,.7)'; cx.lineWidth = 2; cx.beginPath(); cx.arc(a.x, a.y, a.r * .6, 0, TAU); cx.stroke(); cx.drawImage(_spr.meteor, a.x - 16 + a.t * 260, a.y - 26 - a.t * 620, 38, 38); }
+  }
+  if (hero.bar > clock) { cx.fillStyle = 'rgba(125,234,240,.2)'; cx.strokeStyle = '#7deaf0'; cx.lineWidth = 3; cx.beginPath(); cx.arc(hero.x, hero.y, 34 + Math.sin(clock * 9) * 2, 0, TAU); cx.fill(); cx.stroke(); }
+  if (hero.od > clock) { cx.strokeStyle = '#ffe14d'; cx.lineWidth = 3; cx.beginPath(); cx.arc(hero.x, hero.y + 4, 24, clock * 12, clock * 12 + 4); cx.stroke(); }
+  if (hero.drone > clock) put(_spr.sdrone, hero.x + Math.cos(clock * 2) * 34, hero.y - 22 + Math.sin(clock * 3) * 6, 26);
+  for (const b of BOLT) { if (b.x2 !== undefined) { const mx = (b.x + b.x2) / 2 + rnd(-14, 14), my = (b.y + b.y2) / 2 + rnd(-14, 14); for (const [c, lw] of [['#b57bff', 6], ['#fff', 2]]) { cx.strokeStyle = c; cx.lineWidth = lw; cx.beginPath(); cx.moveTo(b.x, b.y); cx.lineTo(mx, my); cx.lineTo(b.x2, b.y2); cx.stroke(); } continue; } for (const [c, lw] of [['#ffe14d', 6], ['#fff', 2]]) { cx.strokeStyle = c; cx.lineWidth = lw; cx.beginPath(); let x = b.x, y = b.y; cx.moveTo(x, y); for (let i = 1; i < 7; i++) cx.lineTo(b.x + ((i * 37 + Math.floor(b.x)) % 23 - 11), y -= 44); cx.stroke(); } }
   for (const f of FX) {
     if (f.ring) { const q = 1 - f.t / f.t0; cx.globalAlpha = 1 - q; cx.strokeStyle = f.c; cx.lineWidth = 7 * (1 - q) + 1; cx.beginPath(); cx.arc(f.x, f.y, f.ring * (.4 + q * .6), 0, TAU); cx.stroke(); cx.globalAlpha = 1; }
-    else if (f.beam) { const q = f.t / f.t0; for (const [c, m] of [['rgba(56,168,200,.55)', 2], ['#7deaf0', 1.2], ['#fff', .5]]) { cx.strokeStyle = c; cx.lineWidth = f.w * m * q + .5; line(f.x, f.y, f.x + Math.cos(f.a) * f.beam, f.y + Math.sin(f.a) * f.beam); } }
+    else if (f.beam) { const q = f.t / f.t0; for (const [c, m] of [[f.c ? 'rgba(123,63,209,.5)' : 'rgba(56,168,200,.55)', 2], [f.c || '#7deaf0', 1.2], ['#fff', .5]]) { cx.strokeStyle = c; cx.lineWidth = f.w * m * q + .5; line(f.x, f.y, f.x + Math.cos(f.a) * f.beam, f.y + Math.sin(f.a) * f.beam); } }
     else { cx.fillStyle = f.c; cx.fillRect(f.x - 2, f.y - 2, 4, 4); }
   }
   cx.textAlign = 'center'; cx.lineWidth = 3; cx.strokeStyle = '#140c22';

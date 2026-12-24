@@ -60,7 +60,35 @@ const ART = {
   nano: { rows: ['..ggg', '.gggg', 'gggWW', 'gggWW', 'gWWWW', 'gWWWW', 'gggWW', 'gggWW', '.gggg', '..GGG'] },
   armor: { rows: ['TTTTT', 'TccTT', 'TcTTT', 'TcTTT', 'TTTTT', 'tTTTT', '.tTTT', '..tTT', '...tt'] },
   lens: { mirror: false, rows: ['...rrrr....', '..r.r..r...', '.r..r...r..', '.rrrrrrrr..', '.r..r...r..', '..r.r..r...', '...rrrr....', '.......nn..', '........nn.', '.........nn'] },
+
+  // 上位武器（元の名前 + X）
+  blasterX: { mirror: false, rows: ['..yy..yy......', '.ynnnnnnnnn...', 'ynNNNNNNNNNoo.', 'nNNrfffffrNoWo', 'nNNrfffffrNoWo', 'nNNNNNNNNNNoo.', '.nNNkkNNNnn...', '..kk.kk..yy...', '..kk..k.......', '.kkkk.........', '.kkk..........'] },
+  saberX: { mirror: false, rows: ['..........vW', '.y.......vWv', '..y.....vWv.', '.......vWv..', '..v...vWv...', '.vWv.vWv....', '..vWvWv...y.', '.y.vWv...y..', '..yyyvv.....', '..ykyWWv....', '.kk.y.vWv...', 'kk.....v....'] },
+  missileX: { mirror: false, rows: ['.......RRRR', '..r...RrrrR', '......OrrrR', '....rOOOrR.', '.r.rfOOOR..', '..rffOOr...', '..fyffr..r.', '.fyyfr.....', 'yWyf..r....', 'yWy........', '.y..r......'] },
+  coilX: { rows: ['y..vvv', '.y.vWW', '..yvvv', 'y..nnn', '.y.CCC', '...nnn', 'yy.TTT', '...nnn', '..NCCC', '.NNNNN', 'NNNNNN', 'kkkkkk'] },
+  fieldX: { rows: ['...ooo', '.oo...', 'o..rrr', 'o.rKKK', '.orKKK', 'orKKKK', 'orKKKK', '.orKKK', 'o.rKKK', 'o..rrr', '.oo...', '...ooo'] },
+  laserX: { rows: ['yy...n', 'CCy.nn', 'CCNnnr', 'CCNnrW', 'CCNnnr', 'CCy.nn', 'yy.rrr', '...rWW', '...rWW', '..rrWW', '..r.WW', '.r..rW'] },
+  chakramX: { rows: ['r..RRR', '.rRrrr', '.RrRR.', 'RrR..R', 'RrR.Rr', 'RrRRrW', 'RrRRrW', 'RrR.Rr', 'RrR..R', '.RrRR.', '.rRrrr', 'r..RRR'] },
+
+  // スキル
+  nova: { rows: ['....y', 'y...y', '.y.yy', '..yff', '..fWW', 'yyfWW', '..fWW', '..yff', '.y.yy', 'y...y', '....y'] },
+  freeze: { rows: ['....c', '.c.cc', '..c.W', 'c.c.c', '.cccW', 'WcWWW', '.cccW', 'c.c.c', '..c.W', '.c.cc', '....c'] },
+  heal: { rows: ['.rrr.', 'rmmrr', 'rmrrW', 'rrrrW', 'rrWWW', '.rrrW', '.rrrW', '..rrr', '...rr', '....r'] },
+  barrier: { rows: ['..ccc', '.cWTT', 'cWTTT', 'cT..v', 'cT.vv', 'TT.vv', 'TT..v', 'tTTTT', '.tTTT', '..ttt'] },
+  meteor: { mirror: false, rows: ['........y.f', '......f..f.', '.....f..f.y', '...yff.f...', '..rrOff....', '.rssSO..y..', 'rssSsSO....', 'rsSsssO....', 'RssssSr....', '.RSsSr.....', '..RRR......'] },
+  overdrive: { mirror: false, rows: ['.....yyy.', '....yyy..', '...yyy...', '..yyy....', '.yyyyyyy.', 'YyyWWyy..', '...yWy...', '..yWy....', '..yy.....', '.yy......', '.y.......'] },
+  sdrone: { rows: ['nn...', 'NNN..', '.N.gg', '.NNgg', '..ngl', '.nnWT', '.nnTT', '..nnn', '..y.n', '....y'] },
+  slash: { mirror: false, rows: ['.......vvv.', '.....vvWWv.', '....vWWWv..', '...vWWWv...', '..vWWWv....', '..vWWv.....', '.vWWv......', '.vWWv......', '.vWv.......', 'vWv........', 'vv.........'] },
+
+  // アーマーの型（1=明 2=主 3=暗 をシリーズの色に置き換える）
+  _head: { rows: ['..222', '.2112', '21122', '21222', '22TTT', '2TTWT', '2TTTT', '32ttt', '33222', '.3322'] },
+  _body: { rows: ['.22...', '2122.2', '212222', '322112', '.32112', '.32222', '.322yy', '.32222', '.33222', '..3332', '...333'] },
+  _arm: { mirror: false, rows: ['..222.....', '.21122....', '.211222...', '.2122222..', '.32222222.', '..3222n2n2', '..322nnnnn', '...33nnnnn', '.....nnnn.'] },
+  _leg: { mirror: false, rows: ['..2222....', '..2112....', '..2122....', '..2122....', '..3222....', '..22222...', '..2112222.', '.32222222.', '.33333333.', '.yy.yy.yy.'] },
 };
+const ARMOR_PAL = { van: ['#ffc07a', '#ff6b3c', '#a83226'], gua: ['#a8e8ff', '#3a8fd8', '#1f4a8c'], sco: ['#dcff96', '#7bc93c', '#3a7a2c'] };
+for (const sr in ARMOR_PAL) for (const part of ['head', 'body', 'arm', 'leg'])
+  ART[part + '_' + sr] = { ...ART['_' + part], pal: { 1: ARMOR_PAL[sr][0], 2: ARMOR_PAL[sr][1], 3: ARMOR_PAL[sr][2] } };
 
 const _spr = {};       // 名前 -> 元キャンバス
 const _sprCache = {};  // 名前|世代|白|反転 -> 加工済みキャンバス
@@ -79,7 +107,7 @@ function buildArt(name) {
   const cv = newCanvas(w + 2, h + 2), c = cv.getContext('2d');
   const on = (x, y) => y >= 0 && y < h && x >= 0 && x < w && grid[y][x] !== '.';
   for (let y = -1; y <= h; y++) for (let x = -1; x <= w; x++) {
-    if (on(x, y)) c.fillStyle = PAL[grid[y][x]] || '#f0f';
+    if (on(x, y)) c.fillStyle = (a.pal && a.pal[grid[y][x]]) || PAL[grid[y][x]] || '#f0f';
     else if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) c.fillStyle = '#140c22';
     else continue;
     c.fillRect(x + 1, y + 1, 1, 1);
@@ -88,7 +116,7 @@ function buildArt(name) {
 }
 
 function loadSprites() {
-  for (const n in ART) _spr[n] = buildArt(n);
+  for (const n in ART) if (n[0] !== '_') _spr[n] = buildArt(n);
   return Promise.all(PNG_SPRITES.map(n => new Promise(ok => {
     const im = new Image();
     im.onload = () => {
