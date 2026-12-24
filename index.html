@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>星喰いサバイバー</title>
+<meta name="description" content="宇宙戦士が未知の惑星を攻略する、オフラインでも遊べる無双ゲーム">
+<meta name="theme-color" content="#1e102a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="星喰い">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="cv" aria-label="ゲーム画面"></canvas>
+<div id="hud" hidden>
+  <div id="top">
+    <div id="zone"></div>
+    <div id="mid"><div id="steps"></div><div id="time"></div></div>
+    <button id="pause" aria-label="一時停止"><i></i><i></i></button>
+  </div>
+  <div id="boss" hidden><div><span id="bossn"></span><b id="bosshp"></b></div><p><i id="bossbar"></i></p></div>
+  <ul id="goals"></ul>
+  <div id="meter"><div><span>戦闘力</span><b id="pw"></b></div><div><span>敵の脅威度</span><b id="th"></b></div></div>
+  <button id="gear"><span>装備を強化</span><b><i></i><span id="gems">0</span></b></button>
+</div>
+<div id="banner" role="status"></div>
+<div id="stick"><i id="knob"></i></div>
+<div id="modal"></div>
+<div id="off" hidden>オフライン対応済み</div>
+<script src="js/data.js"></script>
+<script src="js/sprites.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
