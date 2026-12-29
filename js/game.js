@@ -1,5 +1,5 @@
 'use strict';
-const SAVE_KEY = 'hoshikui-save-v1';
+const SAVE_KEY = 'hoshikui-save-v2', OLD_SAVE_KEY = 'hoshikui-save-v1';
 const MAX_E = 320, MAX_B = 260, MAX_EB = 140, MAX_GEM = 220, MAX_FX = 260, MAX_POP = 46;
 const TAU = Math.PI * 2;
 const rnd = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
@@ -16,11 +16,12 @@ const input = { x: 0, y: 0 };
 
 function newGame() {
   G = {
-    mode: 'title', sector: 0, wave: 0, t: 0, T: 1, P: 1, sx: 0, rb: 0, items: [], gems: 0,
+    mode: 'title', sector: 0, wave: 0, t: 0, T: 0, P: 0, sx: 0, rb: 0, items: [], gems: 0,
     goals: [], goalN: 0, rec: {}, bossN: 0, hp: 1, kills: 0, time: 0, deaths: 0, queue: [], flags: {},
+    pot: { card: .06, up: .03, gacha: 0 }, // まだ取り出していない成長（桁数）
     coins: 10, sk: {}, ar: {}, eqS: [], eqA: {}, // スターガチャの持ち物
   };
-  G.items.push({ id: 'blaster', r: 0, lv: 1, pw: 1 });
+  G.items.push({ id: 'blaster', r: 0, lv: 1 });
   recompute();
   resetField();
 }
@@ -31,13 +32,12 @@ function resetField() {
 }
 
 /* ---------- 戦闘力の集計（アイテムが変わったときだけ計算する） ---------- */
-const S = { A: 10, wm: 1, form: {}, rate: 1, speed: 150, mag: 60, regen: .004, guard: 0, crit: .05, dmg: 1, cdr: 1, set: null };
-function form(it) { return Math.min(6, 1 + it.r + Math.floor((it.lv - 1) / 4)); }
+const S = { A: 1, form: {}, rate: 1, speed: 150, mag: 60, regen: .004, guard: 0, crit: .05, dmg: 1, cdr: 1, set: null };
+function formOf(r, lv) { return Math.min(6, 1 + Math.min(4, rarTier(r)) + Math.floor((lv - 1) / 5)); }
+function form(it) { return formOf(it.r, it.lv); }
 function item(id) { return G.items.find(i => i.id === id); }
 function recompute() {
-  let P = -Infinity, W = -Infinity;
-  for (const i of G.items) { P = logAdd(P, i.pw); if (ITEMS[i.id].w) W = logAdd(W, i.pw); }
-  G.P = P;
+  const P = G.P;
   // 桁の付け替え：戦闘で使う数がいつも小さくなるように基準をずらす
   const sx = Math.max(0, Math.floor((P - 1) / 4) * 4);
   if (sx !== G.sx) {
@@ -46,7 +46,6 @@ function recompute() {
     G.sx = sx;
   }
   S.A = Math.pow(10, P - sx);
-  S.wm = Math.pow(10, P - W); // 補助アイテムの力は武器全体に上乗せ
   S.form = {};
   for (const i of G.items) S.form[i.id] = form(i);
   const f = id => S.form[id] || 0;
@@ -66,26 +65,33 @@ function recompute() {
   S.cdr = 1 - sum.sco / 100;
   if (S.set === 'van') S.rate *= 1.25;
   S.val = {};
-  for (const i of G.items) S.val[i.id] = Math.pow(10, i.pw - sx) * S.wm;
+  // 戦闘力は全体で1つ。武器はレベルと進化に応じてそれを分け合い、種類が多いと少しだけ得をする
+  const ws = G.items.filter(i => ITEMS[i.id].w), wt = i => (1 + (i.lv - 1) * .06) * (i.evo ? 1.4 : 1), sumW = ws.reduce((a, i) => a + wt(i), 0);
+  for (const i of ws) S.val[i.id] = S.A * wt(i) / sumW * Math.pow(ws.length, .25);
 }
 // 強くなると敵もすぐ追いかけてくる（残りはウェーブの切れ目で埋まる）
-function gainPower(fn) {
-  const before = G.P; fn(); recompute();
-  G.T += .72 * (G.P - before);
-  return G.P - before;
+function gainPower(lg, fn) {
+  G.P += lg; if (fn) fn(); recompute();
+  G.T += .72 * lg;
+  return lg;
 }
+// ためた成長を取り出す
+function draw_(kind, part) { const v = G.pot[kind] * Math.min(1, part); G.pot[kind] -= v; return v; }
+const progressU = () => G.sector + G.wave / WAVES; // 進み具合（セクター数）
 function difficulty() {
-  const w = G.sector * WAVES + G.wave;
-  // 進化やスターガチャは戦闘力の数字に出にくい強さなので、そのぶんの敵の伸びをここで足す（効果より小さめ）
-  const evo = G.items.filter(i => i.evo).length, stars = [G.sk, G.ar].reduce((s, b) => s + Object.values(b).reduce((x, y) => x + y, 0), 0);
-  return -.12 + .52 * (1 - Math.exp(-w / 9)) + .005 * Math.min(w, 60) + .05 * evo + .38 * Math.min(1, stars / 100);
+  const u = progressU();
+  // 進化・★・レア度は戦闘力の数字に出にくい強さなので、そのぶんの敵の伸びをここで足す（効果より小さめ）
+  const ws = G.items.filter(i => ITEMS[i.id].w), evo = ws.filter(i => i.evo).length / Math.max(1, ws.length), tier = ws.reduce((a, i) => a + Math.min(4, rarTier(i.r)), 0) / Math.max(1, ws.length);
+  const stars = [G.sk, G.ar].reduce((s, b) => s + Object.values(b).reduce((x, y) => x + y, 0), 0);
+  return DIFF.base + DIFF.ramp * (1 - Math.exp(-u / DIFF.len)) + DIFF.evo * evo + DIFF.tier * tier + DIFF.star * Math.min(1, stars / 200);
 }
+const DIFF = { base: -.25, ramp: .1, len: 3, evo: .08, tier: .03, star: .2 };
 
 /* ---------- 進行 ---------- */
 function startWave(retry) {
   G.t = 0; G.flags = {};
   if (!retry) G.T += .7 * (G.P + difficulty() - G.T);
-  if (G.wave < WAVES - 1) {
+  if (!isBossWave(G.wave)) {
     const id = headline(G.sector, G.wave), r = G.rec[id];
     G.flags.head = id;
     G.flags.delay = G.sector === 0 && G.wave === 0 ? .5 : 6;
@@ -98,21 +104,21 @@ function startWave(retry) {
 function foeGen(id) { return G.rec[id] ? G.rec[id].gen : 0; }
 function introduce(id) {
   // 主役の登場。前に倒した敵なら世代を1つ上げて再登場させる
-  const back = G.flags.back, r = G.rec[id] || (G.rec[id] = { gen: 0, sector: G.sector, lg: 0, kills: 0 });
+  const back = G.flags.back, seen = !!G.rec[id] && !back, r = G.rec[id] || (G.rec[id] = { gen: 0, sector: G.sector, lg: 0, kills: 0 });
   if (back) { r.gen++; r.sector = G.sector; }
   G.flags.live = true;
   const f = FOES[id], lg = r.first = foeHpLog(f, r.gen);
-  UI.banner(back ? 'warn' : 'new', back ? '再来！' : '新種を確認', f.n + genName(r.gen),
+  UI.banner(back ? 'warn' : 'new', back ? '再来！' : seen ? '群れが接近' : '新種を確認', f.n + genName(r.gen),
     back ? `HP ${fmtLog(lg)}（前回登場時の ${fmtLog(Math.max(0, lg - back.lg))}倍）` : `HP ${fmtLog(lg)}`);
   if (back) Snd.play('warn');
   const n = back ? 14 : 8;
   for (let i = 0; i < n; i++) spawn(id, { a: i / n * TAU });
 }
-function foeHpLog(f, gen, mul = 1) { return G.T + Math.log10(1.15 * f.hp * mul * (1 + .15 * Math.min(gen, 8))); }
+function foeHpLog(f, gen, mul = 1) { return G.T + Math.log10(1.15 * f.hp * mul * (1 + .05 * Math.min(gen, 8))); }
 
 function spawn(id, o = {}) {
   if (E.length >= MAX_E && !o.boss) return null;
-  const f = o.boss ? BOSSES[id] : FOES[id];
+  const f = o.mid ? midFoe(id) : o.boss ? BOSSES[id] : FOES[id];
   const gen = o.boss ? o.gen : foeGen(id);
   const R = Math.hypot(view.w, view.h) / 2 + 40 + (o.boss ? 0 : rnd(50));
   const a = o.a === undefined ? rnd(TAU) : o.a;
@@ -120,15 +126,23 @@ function spawn(id, o = {}) {
   const lg = foeHpLog(f, gen, o.elite ? 26 : 1);
   const hp = Math.pow(10, lg - G.sx);
   const e = {
-    id, f, gen, hp, mhp: hp, lg, al: G.T, atk: f.atk * (o.elite ? 1.6 : 1) * (1 + .05 * Math.min(gen, 8)),
+    id, f, gen, hp, mhp: hp, lg, al: G.T, atk: f.atk * (o.elite ? 1.6 : 1) * (1 + .03 * Math.min(gen, 8)),
     x: o.x !== undefined ? o.x : hero.x + Math.cos(a) * R, y: o.y !== undefined ? o.y : hero.y + Math.sin(a) * R,
     r: f.r * big, h: f.h * big, sp: f.sp * (o.elite ? .85 : 1) * rnd(.9, 1.1), kx: 0, ky: 0, fl: 0, ph: rnd(TAU),
-    cd: rnd(1, 3), st: 0, cs: 0, cc: 0, cl: 0, bid: 0, elite: !!o.elite, boss: !!o.boss, dead: false, slow: 0, face: 1,
+    cd: rnd(1, 3), st: 0, cs: 0, cc: 0, cl: 0, bid: 0, elite: !!o.elite, boss: !!o.boss, mid: !!o.mid, dead: false, slow: 0, face: 1,
   };
   E.push(e);
   return e;
 }
+// 中ボス：いつもの敵の巨大な個体。ボスと同じ攻撃をしてくる
+function midFoe(id) { const f = FOES[id]; return { ...f, n: '巨大' + f.n, hp: 68, atk: .14, sp: 50, r: f.r * 2.5, h: f.h * 2.7, pat: ['charge', 'ring', 'summon'] }; }
 function spawnBoss() {
+  if (G.wave === MID) {
+    const id = headline(G.sector, MID - 1 - G.sector % 3), e = spawn(id, { boss: true, mid: true, gen: foeGen(id), a: -Math.PI / 2 });
+    e.pi = 0; e.cd = 2.4; G.flags.boss = e; Snd.boss = true;
+    UI.banner('warn', '中ボス出現', e.f.n + genName(e.gen), 'HP ' + fmtLog(e.lg)); Snd.play('warn');
+    return;
+  }
   const id = BOSS_IDS[G.bossN % BOSS_IDS.length], gen = Math.floor(G.bossN / BOSS_IDS.length);
   const e = spawn(id, { boss: true, gen, a: -Math.PI / 2 });
   e.pi = 0; e.cd = 2.4;
@@ -140,21 +154,22 @@ function spawnBoss() {
 
 function director(dt) {
   G.t += dt;
-  const w = G.sector * WAVES + G.wave, isBoss = G.wave === WAVES - 1;
+  const w = progressU(), isBoss = isBossWave(G.wave);
   const F = G.flags;
   if (isBoss) {
     if (!F.boss && G.t > 2.5) spawnBoss();
+    if (F.midWon) { F.midWon -= dt; if (F.midWon <= 0) { G.wave++; startWave(); return; } }
   } else {
     if (!F.live && G.t >= F.delay) introduce(F.head);
-    if (!F.elite && G.t > 26) {
+    if (!F.elite && G.t > 45) {
       F.elite = true;
       spawn(F.head, { elite: true });
-      UI.banner('elite', '指名手配', FOES[F.head].n + genName(foeGen(F.head)) + '・大型個体', '倒すと補給コンテナを落とす');
+      UI.banner('elite', '指名手配', FOES[F.head].n + genName(foeGen(F.head)) + '・大型個体', '倒すとクリスタルの箱とコインを落とす');
     }
     if (G.t >= WAVE_TIME) { G.wave++; startWave(); return; }
   }
-  const cap = isBoss ? 46 : Math.min(240, 46 + w * 10);
-  let rate = isBoss ? 2.2 : Math.min(12, 2.6 + w * .5);
+  const cap = isBoss ? 46 : Math.min(240, 50 + w * 16);
+  let rate = isBoss ? 2.2 : Math.min(12, 2.6 + w * .8);
   if (E.length < cap * .3) rate *= 2;
   F.acc = (F.acc || 0) + rate * dt;
   while (F.acc >= 1) {
@@ -163,10 +178,10 @@ function director(dt) {
     const pool = [];
     if (F.live && !isBoss) pool.push(F.head, F.head, F.head);
     // 前座：直前までに登場した敵
-    for (let k = 1; k <= 2; k++) {
-      let s = G.sector, v = G.wave - k;
-      while (v < 0) { s--; v += WAVES - 1; }
-      if (s >= 0) pool.push(headline(s, Math.min(v, WAVES - 2)));
+    for (let k = 1, s = G.sector, v = G.wave - 1; k <= 2 && s >= 0; v--) {
+      if (v < 0) { s--; v = WAVES - 1; continue; }
+      if (isBossWave(v)) continue;
+      pool.push(headline(s, v)); k++;
     }
     if (pool.length) { const id = pick(pool); spawn(id); F.acc -= Math.max(0, Math.sqrt(FOES[id].hp) - 1); } // 硬い敵ほど数を減らす
   }
@@ -174,15 +189,18 @@ function director(dt) {
 
 /* ---------- 目標 ---------- */
 const GOAL_TYPES = {
-  kill:  { n: g => `敵を${g.need}体倒す`, need: () => Math.round(36 + Math.min(260, G.goalN * 11)) },
-  gem:   { n: g => `クリスタルを${g.need}個集める`, need: () => Math.round(30 + Math.min(190, G.goalN * 8)) },
-  safe:  { n: g => `${g.need}秒間ダメージを受けない`, need: () => 14 + Math.min(16, Math.floor(G.goalN / 3)) },
-  move:  { n: g => `${g.need}m 探索する`, need: () => 190 + Math.min(260, G.goalN * 14) },
-  head:  { n: g => `${FOES[g.id].n}を${g.need}体倒す`, need: () => Math.round(24 + Math.min(130, G.goalN * 6)) },
+  kill:  { n: g => `敵を${g.need}体倒す`, need: () => goalNeed(1400, 4000) },
+  gem:   { n: g => `クリスタルを${g.need}個集める`, need: () => goalNeed(1200, 3600) },
+  safe:  { n: g => `${g.need}秒間ダメージを受けない`, need: () => Math.round((100 + 50 * goalK()) * warm()) },
+  move:  { n: g => `${g.need}m 探索する`, need: () => goalNeed(2600, 3000) },
+  head:  { n: g => `${FOES[g.id].n}を${g.need}体倒す`, need: () => goalNeed(500, 1100) },
 };
+const goalK = () => Math.min(1, progressU() / 12);
+const warm = () => Math.min(1, .07 + G.goalN * .045); // 最初の20個ほどは早く達成できる
+const goalNeed = (a, b) => Math.round((a + (b - a) * goalK()) * warm() * rnd(.85, 1.15) / 5) * 5;
 function addGoal() {
   const have = G.goals.map(g => g.k);
-  let ks = Object.keys(GOAL_TYPES).filter(k => !have.includes(k) && (k !== 'head' || (G.wave < WAVES - 1)));
+  let ks = Object.keys(GOAL_TYPES).filter(k => !have.includes(k) && (k !== 'head' || !isBossWave(G.wave)));
   const k = have.includes('kill') || have.includes('head') ? pick(ks.filter(k => k !== 'kill' && k !== 'head')) : (G.goalN && ks.includes('head') && rnd() < .4 ? 'head' : 'kill');
   const g = { k, need: G.goalN === 0 ? 14 : GOAL_TYPES[k].need(), v: 0 };
   if (k === 'head') g.id = headline(G.sector, G.wave);
@@ -210,21 +228,21 @@ function rollCards() {
   for (const c of out) c.big = rnd() < .1;
   return out;
 }
-function cardGain(c) { return c.big ? 2 : .6; }
+function cardGain(c) { return G.pot.card * (c.big ? 1 : .6); } // 増える桁数
 function takeCard(c) {
-  const add = G.P + Math.log10(cardGain(c));
-  return gainPower(() => {
+  return gainPower(draw_('card', c.big ? 1 : .6), () => {
     const it = item(c.id);
-    if (it) { it.pw = logAdd(it.pw, add); it.lv += c.big ? 5 : 3; }
-    else G.items.push({ id: c.id, r: G.rb, lv: c.big ? 3 : 1, pw: add });
+    if (it) it.lv += c.big ? 5 : 3;
+    else G.items.push({ id: c.id, r: G.rb, lv: c.big ? 3 : 1 });
   });
 }
-function upCost(it) { return 14 + it.lv * 4; }
-function upgraded(it) { return logAdd(it.pw + Math.log10(1.3), G.P + Math.log10(.06)); }
+function upCost(it) { return Math.round((90 + it.lv * 30) * (1 + 1.2 * goalK())); }
+// 強化は、使ったクリスタルの割合だけ、たまっている成長を取り出す
+function upGain(cost) { return G.gems > 0 ? G.pot.up * Math.min(1, cost / G.gems) : 0; }
 function enhance(it) {
   const c = upCost(it); if (G.gems < c) return false;
-  G.gems -= c;
-  gainPower(() => { it.pw = upgraded(it); it.lv++; });
+  const part = c / G.gems; G.gems -= c;
+  gainPower(draw_('up', part), () => { it.lv++; });
   return true;
 }
 function enhanceAll() {
@@ -242,8 +260,8 @@ const evoReady = it => !!ITEMS[it.id].w && !it.evo && it.lv >= EVO_LV;
 function canEvolve(it) { return evoReady(it) && G.gems >= EVO_COST; }
 function evolve(it) {
   if (!canEvolve(it)) return false;
-  G.gems -= EVO_COST;
-  gainPower(() => { it.evo = true; it.pw += Math.log10(1.5); });
+  const part = EVO_COST / G.gems; G.gems -= EVO_COST;
+  gainPower(draw_('up', part), () => { it.evo = true; });
   return true;
 }
 
@@ -260,12 +278,12 @@ function pull(kind, n) { // kind: 'sk' スキル / 'ar' アーマー
     if (n === 10 && k === 9 && gr.star === 1 && !out.some(o => o.gr.star > 1)) gr = GRADES[1]; // 10連は銀以上を1つ保証
     const was = bag[id] || 0, now = Math.min(MAX_STAR, was + gr.star), over = was + gr.star - now;
     bag[id] = now;
-    if (over) gainPower(() => { for (const i of G.items) i.pw += over * Math.log10(1.08); });
+    const bonus = over ? gainPower(draw_('card', .1 * over)) : 0; // ★10を超えたぶん
     if (!was) { // 空きがあれば自動で装備
       if (kind === 'sk') { if (G.eqS.length < SK_SLOTS) G.eqS.push(id); }
       else if (!G.eqA[ARMORS[id].part]) G.eqA[ARMORS[id].part] = id;
     }
-    out.push({ id, gr, was, now, over });
+    out.push({ id, gr, was, now, over, bonus });
   }
   recompute(); save();
   return out;
@@ -278,10 +296,11 @@ function equipSkill(id) {
 function equipArmor(id) { if (!G.ar[id]) return; const p = ARMORS[id].part; if (G.eqA[p] === id) delete G.eqA[p]; else G.eqA[p] = id; recompute(); }
 
 /* ---------- 圧縮ガチャ：合計の戦闘力はそのまま、少数の上位アイテムに作り直す ---------- */
+// u は、セクター中にためた成長を何倍で取り出すか（平均すると1倍）
 const ROLLS = [
-  { p: .62, up: 1, x: 2,  n: '圧縮成功' },
-  { p: .28, up: 2, x: 6,  n: '大成功' },
-  { p: .10, up: 3, x: 25, n: '超圧縮' },
+  { p: .62, up: 1, u: .7,  n: '圧縮成功' },
+  { p: .28, up: 2, u: 1.35, n: '大成功' },
+  { p: .10, up: 3, u: 1.9, n: '超圧縮' },
 ];
 function gacha(keepId) {
   const old = G.items, before = G.P, n = Math.min(3, old.length);
@@ -299,11 +318,12 @@ function gacha(keepId) {
   const res = got.map(i => {
     let r = rnd(), roll = ROLLS[0];
     for (const q of ROLLS) { r -= q.p; if (r <= 0) { roll = q; break; } }
-    return { id: i.id, evo: i.evo, roll, r: G.rb + roll.up, pw: before - Math.log10(n) + Math.log10(roll.x) };
+    return { id: i.id, evo: i.evo, roll, r: G.rb + roll.up };
   });
-  gainPower(() => { G.items = res.map(q => ({ id: q.id, evo: q.evo, r: Math.max(q.r, maxR), lv: 1, pw: q.pw })); });
+  const pot = draw_('gacha', 1), lg = pot * res.reduce((a, q) => a + q.roll.u, 0) / res.length;
+  gainPower(lg, () => { G.items = res.map(q => ({ id: q.id, evo: q.evo, r: Math.max(q.r, maxR), lv: 1 })); });
   G.rb++;
-  return { before, after: G.P, res: G.items.map((it, k) => ({ ...it, roll: res[k].roll })), old };
+  return { before, after: G.P, pot, res: G.items.map((it, k) => ({ ...it, roll: res[k].roll })), old };
 }
 function nextSector() {
   G.sector++; G.wave = 0; G.hp = 1; Snd.boss = false;
@@ -315,10 +335,11 @@ function nextSector() {
 /* ---------- セーブ ---------- */
 function save() {
   try {
-    const { sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA } = G;
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA }));
+    const { P, pot, sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA } = G;
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ P, pot, sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA }));
   } catch (e) { /* 保存できない環境でも遊べる */ }
 }
+function hasOldSave() { try { return !!localStorage.getItem(OLD_SAVE_KEY); } catch (e) { return false; } }
 function loadSave() {
   try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s && Array.isArray(s.items) && s.items.length ? s : null; } catch (e) { return null; }
 }
@@ -380,10 +401,11 @@ function kill(e) {
     r.kills++; if (!e.elite) r.lg = Math.max(r.lg, e.lg);
   }
   burst(e.x, e.y, e.boss ? 60 : e.elite ? 24 : 5, e.boss ? 260 : 130);
+  if (e.mid) return midDown(e);
   if (e.boss) return bossDown(e);
   Snd.play('kill');
   if (e.elite) {
-    PICK.push({ k: 'box', x: e.x, y: e.y }); G.coins += COIN.elite;
+    PICK.push({ k: 'crate', x: e.x, y: e.y }); G.coins += COIN.elite;
     for (let i = 0; i < 12; i++) gem(e.x + rnd(-40, 40), e.y + rnd(-40, 40), 1);
     shake = 6; Snd.play('boom');
   } else {
@@ -393,6 +415,13 @@ function kill(e) {
     else if (q < .009) PICK.push({ k: 'magnet', x: e.x, y: e.y });
     else if (q < .012) PICK.push({ k: 'bomb', x: e.x, y: e.y });
   }
+}
+function midDown(e) {
+  G.flags.midWon = 2.5; EB = []; ZN = []; G.coins += COIN.mid; Snd.boss = false;
+  PICK.push({ k: 'box', x: e.x, y: e.y }); PICK.push({ k: 'heart', x: e.x + 30, y: e.y });
+  for (let i = 0; i < 24; i++) gem(e.x + rnd(-70, 70), e.y + rnd(-70, 70), 1);
+  shake = 11; Snd.play('boom'); Snd.play('win');
+  UI.banner('new', '中ボス撃破', e.f.n + genName(e.gen), '補給コンテナを落とした');
 }
 function bossDown(e) {
   G.rec[e.id] = { gen: e.gen, sector: G.sector, lg: e.lg, kills: (G.rec[e.id] ? G.rec[e.id].kills : 0) + 1 };
@@ -678,7 +707,7 @@ function bossAI(e, dt, dx, dy, d) {
     if (p === 'ring') { const n = 12 + g * 3 + (rage ? 4 : 0); for (let i = 0; i < n; i++) shoot(e, i / n * TAU + e.pi, 125, 7, .75); }
     if (p === 'fan') for (let i = -2 - g; i <= 2 + g; i++) shoot(e, a + i * .2, 185, 7, .75);
     if (p === 'charge') { e.act = 'tele'; e.st = .7; }
-    if (p === 'summon') { const id = headline(G.sector, pick([0, 1, 2])); for (let i = 0; i < 6 + g * 2; i++) spawn(id, { x: e.x + Math.cos(i) * 70, y: e.y + Math.sin(i) * 70 }); }
+    if (p === 'summon') { const id = headline(G.sector, pick([0, 1, 2, 3])); for (let i = 0; i < 6 + g * 2; i++) spawn(id, { x: e.x + Math.cos(i) * 70, y: e.y + Math.sin(i) * 70 }); }
     if (p === 'slam') for (let i = 0; i < 3 + g; i++) ZN.push({ x: hero.x + (i ? rnd(-130, 130) : 0), y: hero.y + (i ? rnd(-130, 130) : 0), r: 66, t: 1, t0: 1, atk: e.atk * 1.2, al: e.al });
   }
   return [dx, dy, d < 40 ? 0 : e.sp];
@@ -696,6 +725,7 @@ function update(dt) {
   if (l > .1) { hero.bob += dt * 11; if (Math.abs(input.x) > .1) hero.face = input.x < 0 ? -1 : 1; progress('move', Math.hypot(hero.vx, hero.vy) * dt / 20); }
   G.hp = Math.min(1, G.hp + S.regen * dt);
   progress('safe', dt);
+  const grow = paceRate(G.P) * dt; for (const k in SHARE) G.pot[k] += grow * SHARE[k];
 
   if (G.flags.won) { G.flags.won -= dt; if (G.flags.won <= 0) { G.flags.won = 0; G.mode = 'gacha'; UI.gacha(); return; } }
   else director(dt);
@@ -719,6 +749,7 @@ function update(dt) {
     if (p.k === 'heart') G.hp = Math.min(1, G.hp + .3);
     if (p.k === 'magnet') for (const g of GEM) g.pull = true;
     if (p.k === 'box') G.queue.push('box');
+    if (p.k === 'crate') { const n = Math.round(180 * (1 + 1.2 * goalK())); G.gems += n; progress('gem', n); Snd.play('item'); POP.push({ x: p.x, y: p.y - 20, t: 1.2, s: 'クリスタル +' + n, c: true }); }
     if (p.k === 'bomb') { shake = 10; Snd.play('boom'); FX.push({ ring: 420, x: hero.x, y: hero.y, t: .4, t0: .4, c: '#fff' }); for (const e of E) if (Math.hypot(e.x - hero.x, e.y - hero.y) < 420) hit(e, S.A * 8); }
   }
   for (const f of FX) { f.t -= dt; if (f.vx !== undefined) { f.x += f.vx * dt; f.y += f.vy * dt; f.vx *= .94; f.vy *= .94; } }
@@ -826,13 +857,14 @@ function drawHero() {
 }
 function pickup(p) {
   const y = p.y + Math.sin(clock * 4) * 3; cx.fillStyle = 'rgba(255,225,77,.22)'; dot(p.x, y, 20);
-  if (p.k === 'box') { cx.fillStyle = '#140c22'; cx.fillRect(p.x - 15, y - 12, 30, 24); cx.fillStyle = '#d99a1c'; cx.fillRect(p.x - 13, y - 10, 26, 20); cx.fillStyle = '#ffe14d'; cx.fillRect(p.x - 13, y - 10, 26, 7); cx.fillStyle = '#f4f7ff'; cx.fillRect(p.x - 3, y - 5, 6, 7); }
+  if (p.k === 'crate') { cx.fillStyle = '#140c22'; cx.fillRect(p.x - 13, y - 11, 26, 22); cx.fillStyle = '#1783ab'; cx.fillRect(p.x - 11, y - 9, 22, 18); cx.fillStyle = '#7deaf0'; cx.fillRect(p.x - 11, y - 9, 22, 6); cx.fillStyle = '#fff'; cx.fillRect(p.x - 3, y - 5, 6, 9); }
+  else if (p.k === 'box') { cx.fillStyle = '#140c22'; cx.fillRect(p.x - 15, y - 12, 30, 24); cx.fillStyle = '#d99a1c'; cx.fillRect(p.x - 13, y - 10, 26, 20); cx.fillStyle = '#ffe14d'; cx.fillRect(p.x - 13, y - 10, 26, 7); cx.fillStyle = '#f4f7ff'; cx.fillRect(p.x - 3, y - 5, 6, 7); }
   else if (p.k === 'magnet') cx.drawImage(_spr.magnet, p.x - 11, y - 11, 22, 22);
   else if (p.k === 'bomb') { cx.fillStyle = '#140c22'; dot(p.x, y, 11); cx.fillStyle = '#ff8a3c'; dot(p.x, y, 8); cx.fillStyle = '#fff'; cx.fillRect(p.x - 4, y - 5, 3, 3); }
   else { cx.fillStyle = '#fff'; cx.fillRect(p.x - 11, y - 11, 22, 22); cx.fillStyle = '#ff5d57'; cx.fillRect(p.x - 3, y - 8, 6, 16); cx.fillRect(p.x - 8, y - 3, 16, 6); }
 }
 function arrow(w, h, ox, oy) { // 画面外のボス・大型・コンテナの方向
-  const L = [...E.filter(e => e.boss || e.elite).map(e => [e, '#ff5d57']), ...PICK.filter(p => p.k === 'box').map(p => [p, '#ffe14d'])];
+  const L = [...E.filter(e => e.boss || e.elite).map(e => [e, '#ff5d57']), ...PICK.filter(p => p.k === 'box' || p.k === 'crate').map(p => [p, '#ffe14d'])];
   for (const [o, c] of L) {
     const x = o.x + ox, y = o.y + oy; if (x > 0 && x < w && y > 60 && y < h) continue;
     const a = Math.atan2(o.y - hero.y, o.x - hero.x), r = Math.min(w / 2 - 26, h * .33);

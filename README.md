@@ -20,4 +20,5 @@
 - ビルド不要の HTML / CSS / JavaScript。`python -m http.server` などで開く
 - ファイルを変えたら `sw.js` の `VERSION` を上げる(上げないと古い版が残る)
 - 画像の差し替え: `sprites/<名前>.png` を置き、`js/sprites.js` の `PNG_SPRITES` と `sw.js` の `FILES` に追加する
-- バランス確認: `node tools/sim.mjs <乱数の種> <セクター数>`、まとめて測るなら `node tools/simall.mjs <本数> <セクター数>`
+- 成長のペース: `js/data.js` の `PACE`。戦闘力1から続けて遊ぶと `hours`(52)時間で1無量大数に届く。成長は戦った時間に比例してたまり、カード・強化・圧縮ガチャで取り出す
+- バランス確認: `node tools/simall.mjs <分> <種の数>` で進行段階ごとの難度と収入を並列に測る。通しで測るなら `node tools/sim.mjs <種> 0 3600 1`(約20分)
