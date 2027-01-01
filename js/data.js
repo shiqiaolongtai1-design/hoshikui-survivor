@@ -38,15 +38,27 @@ const paceHours = L => PACE.hours * (Math.pow(L + PACE.soft, PACE.curve) - Math.
 const gainText = lg => { const m = Math.pow(10, lg); return m >= 2 ? '×' + m.toFixed(1) : '+' + ((m - 1) * 100).toFixed(m < 1.1 ? 1 : 0) + '%'; };
 
 /* ---------- アイテム ---------- */
+/* 属性。弱点なら WEAK 倍、耐性なら RESIST 倍。斬撃は敵の通常弾を消せる */
+const ATTRS = {
+  blade: { k: '斬', n: '斬撃', c: '#e8ecff' },
+  shot:  { k: '弾', n: '射撃', c: '#ffb35c' },
+  beam:  { k: '光', n: '光線', c: '#7deaf0' },
+  volt:  { k: '雷', n: '電撃', c: '#ffe14d' },
+  grav:  { k: '重', n: '重力', c: '#c79bff' },
+};
+const WEAK = 1.6, RESIST = .65;
+const affinity = (f, at) => !at ? 1 : f.weak === at ? WEAK : f.res === at ? RESIST : 1;
+
 const ITEMS = {
-  blaster: { n: 'プラズマブラスター', w: 1, d: '近くの敵を自動で撃つ' },
-  saber:   { n: 'オービットセイバー', w: 1, d: '周囲を回る光の刃' },
-  missile: { n: 'ホーミングミサイル', w: 1, d: '追尾して爆発する' },
-  coil:    { n: 'サンダーコイル',     w: 1, d: '複数の敵に落雷する' },
-  field:   { n: '重力フィールド',     w: 1, d: '足元の敵を削り、遅くする' },
-  laser:   { n: 'サテライトレーザー', w: 1, d: '一直線をまとめて貫く' },
-  chakram: { n: 'ムーンチャクラム',   w: 1, d: '往復して敵を切り裂く' },
-  chrono:  { n: 'クロノチップ',       w: 0, d: '攻撃の間隔を短くする' },
+  blaster: { n: 'プラズマブラスター', w: 1, at: 'shot', d: '近くの敵を自動で撃つ' },
+  saber:   { n: 'オービットセイバー', w: 1, at: 'blade', d: '周囲を回る刃。敵の弾も消す' },
+  missile: { n: 'ホーミングミサイル', w: 1, at: 'shot', d: '追尾して爆発する' },
+  coil:    { n: 'サンダーコイル',     w: 1, at: 'volt', d: '複数の敵に落雷する' },
+  field:   { n: '重力フィールド',     w: 1, at: 'grav', d: '足元の敵を削り、遅くする' },
+  laser:   { n: 'サテライトレーザー', w: 1, at: 'beam', d: '一直線をまとめて貫く' },
+  chakram: { n: 'ムーンチャクラム',   w: 1, at: 'blade', d: '往復して敵を切り裂き、弾も消す' },
+  chrono:  { n: 'クロノチップ',       w: 0, d: '武器とスキルの間隔を短くする' },
+  giga:    { n: 'ギガントコア',       w: 0, d: '武器とスキルを大きくする' },
   boots:   { n: 'ジェットブーツ',     w: 0, d: '移動が速くなる' },
   magnet:  { n: 'マグネットコア',     w: 0, d: 'クリスタルを遠くから集める' },
   nano:    { n: 'ナノ再生キット',     w: 0, d: 'HPが少しずつ回復する' },
@@ -55,16 +67,27 @@ const ITEMS = {
 };
 const SLOTS = 10;
 
+/* クロノチップとギガントコアは、性能段階ではなくレベルが1上がるたびに効果が伸びる。
+ * レア度が上がるとレベル RARE_LV 個ぶんの下駄がつくので、圧縮でLv1に戻っても効果が残る。
+ * 伸びは少しずつゆるやかになり、max を超えない（画面が埋まるのと、止まらない連射を防ぐ） */
+const BOOST = {
+  chrono: { step: .045, max: 1.2 }, // 攻撃の速さ +◯
+  giga:   { step: .045, max: 1.1 }, // 大きさ +◯
+};
+const RARE_LV = 2;
+const boostOf = (id, r, lv) => BOOST[id].max * (1 - Math.exp(-BOOST[id].step * (lv + RARE_LV * rarTier(r)) / BOOST[id].max));
+const boostText = (id, v) => id === 'chrono' ? `間隔 -${((1 - 1 / (1 + v)) * 100).toFixed(1)}%` : `大きさ +${(v * 100).toFixed(1)}%`;
+
 /* 上位武器。Lv10で進化でき、圧縮ガチャを通しても進化したまま残る */
 const EVO_LV = 10, EVO_COST = 1500;
 const EVO = {
   blaster: { n: 'ノヴァバスター',       d: '貫通する大型弾が、当たるたびに炸裂する' },
-  saber:   { n: 'ギャラクシーブレード', d: '逆回転する外側の刃が加わり、二重になる' },
+  saber:   { n: 'ギャラクシーブレード', d: '逆回転する外側の刃が加わり、弾を消す範囲も広がる' },
   missile: { n: 'メテオクラスター',     d: '爆発後に3発の子弾へ分裂する' },
   coil:    { n: 'ボルテックストーム',   d: '落雷が近くの敵へ次々に連鎖する' },
   field:   { n: 'ブラックホール',       d: '敵を吸い込む黒い穴を作り出す' },
   laser:   { n: 'ジャッジメントレイ',   d: '光線が回転しながら戦場をなぎ払う' },
-  chakram: { n: 'ブラッドムーン',       d: '敵から敵へ跳ね回ってから戻る' },
+  chakram: { n: 'ブラッドムーン',       d: '敵から敵へ跳ね回り、通り道の弾を消す' },
 };
 const iname = it => it.evo ? EVO[it.id].n : ITEMS[it.id].n;
 const idesc = it => it.evo ? EVO[it.id].d : ITEMS[it.id].d;
@@ -84,7 +107,7 @@ const SKILLS = {
   meteor:    { n: 'メテオレイン',     cd: 12, d: '敵の群れに隕石を降らせる' },
   overdrive: { n: 'オーバードライブ', cd: 20, d: '5秒間、武器の攻撃が速くなる' },
   sdrone:    { n: 'サポートドローン', cd: 18, d: '8秒間、一緒に戦うドローンを呼ぶ' },
-  slash:     { n: '次元斬',           cd: 9,  d: '画面を横切る巨大な斬撃を放つ' },
+  slash:     { n: '次元斬',           cd: 9,  d: '巨大な斬撃を放ち、軌道上の弾も消す' },
 };
 const PARTS = { head: 'ヘルム', body: 'スーツ', arm: 'グローブ', leg: 'ブーツ' };
 const SERIES = {
@@ -112,21 +135,21 @@ function rarColor(r) { return RAR[rarTier(r)][1]; }
 
 /* ---------- 敵 ---------- hp/atk は脅威度Tに対する倍率。atkは同格の自機HPに対する割合 */
 const FOES = {
-  blob:    { n: 'ブロブ',       hp: 1.0, atk: .07, sp: 52,  r: 15, h: 32, ai: 'chase' },
-  bat:     { n: 'アイバット',   hp: .7,  atk: .06, sp: 88,  r: 14, h: 30, ai: 'wave' },
-  crab:    { n: 'クラブロン',   hp: 1.8, atk: .09, sp: 60,  r: 16, h: 32, ai: 'zig' },
-  spitter: { n: 'スピッター',   hp: 1.3, atk: .08, sp: 48,  r: 15, h: 38, ai: 'shoot' },
-  golem:   { n: 'ロックゴーレム', hp: 3.4, atk: .13, sp: 36, r: 20, h: 44, ai: 'chase' },
-  drone:   { n: 'メカソーサー', hp: 1.5, atk: .10, sp: 62,  r: 16, h: 30, ai: 'dash' },
-  bomber:  { n: 'ボムノイド',   hp: 1.2, atk: .16, sp: 82,  r: 15, h: 36, ai: 'bomb' },
-  phantom: { n: 'ファントム',   hp: 1.6, atk: .10, sp: 66,  r: 16, h: 38, ai: 'blink' },
+  blob:    { n: 'ブロブ', weak: 'shot', res: 'blade',       hp: 1.0, atk: .07, sp: 52,  r: 15, h: 32, ai: 'chase' },
+  bat:     { n: 'アイバット', weak: 'volt', res: 'grav',   hp: .7,  atk: .06, sp: 88,  r: 14, h: 30, ai: 'wave' },
+  crab:    { n: 'クラブロン', weak: 'grav', res: 'shot',   hp: 1.8, atk: .09, sp: 60,  r: 16, h: 32, ai: 'zig' },
+  spitter: { n: 'スピッター', weak: 'blade', res: 'volt',   hp: 1.3, atk: .08, sp: 48,  r: 15, h: 38, ai: 'shoot' },
+  golem:   { n: 'ロックゴーレム', weak: 'grav', res: 'volt', hp: 3.4, atk: .13, sp: 36, r: 20, h: 44, ai: 'chase' },
+  drone:   { n: 'メカソーサー', weak: 'volt', res: 'beam', hp: 1.5, atk: .10, sp: 62,  r: 16, h: 30, ai: 'dash' },
+  bomber:  { n: 'ボムノイド', weak: 'blade', res: 'shot',   hp: 1.2, atk: .16, sp: 82,  r: 15, h: 36, ai: 'bomb' },
+  phantom: { n: 'ファントム', weak: 'beam', res: 'blade',   hp: 1.6, atk: .10, sp: 66,  r: 16, h: 38, ai: 'blink' },
 };
 const FOE_IDS = Object.keys(FOES);
 const BOSSES = {
-  bossSlime: { n: 'キングブロブ',   hp: 130, atk: .16, sp: 58, r: 44, h: 104, pat: ['charge', 'summon', 'ring'] },
-  bossWorm:  { n: 'マザーワーム',   hp: 140, atk: .16, sp: 50, r: 44, h: 116, pat: ['fan', 'slam', 'summon', 'fan'] },
-  bossMech:  { n: 'タイタン零式',   hp: 155, atk: .17, sp: 46, r: 46, h: 116, pat: ['slam', 'ring', 'charge', 'fan'] },
-  bossXeno:  { n: '星帝ゼノ',       hp: 170, atk: .18, sp: 56, r: 44, h: 122, pat: ['ring', 'charge', 'slam', 'fan', 'summon'] },
+  bossSlime: { n: 'キングブロブ', weak: 'shot', res: 'blade',   hp: 130, atk: .16, sp: 58, r: 44, h: 104, pat: ['charge', 'summon', 'ring'] },
+  bossWorm:  { n: 'マザーワーム', weak: 'blade', res: 'grav',   hp: 140, atk: .16, sp: 50, r: 44, h: 116, pat: ['fan', 'slam', 'summon', 'fan'] },
+  bossMech:  { n: 'タイタン零式', weak: 'volt', res: 'beam',   hp: 155, atk: .17, sp: 46, r: 46, h: 116, pat: ['slam', 'ring', 'charge', 'fan'] },
+  bossXeno:  { n: '星帝ゼノ', weak: 'beam', res: 'shot',       hp: 170, atk: .18, sp: 56, r: 44, h: 122, pat: ['ring', 'charge', 'slam', 'fan', 'summon'] },
 };
 const BOSS_IDS = Object.keys(BOSSES);
 const GEN_NAME = ['改', '真', '極', '神', '銀河', '創世'];

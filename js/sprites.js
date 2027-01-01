@@ -55,6 +55,7 @@ const ART = {
   laser: { rows: ['CC..nn', 'CC.nnn', 'CCNnyy', 'CC.nnn', 'CC..nn', '....cc', '....wc', '.....w', '.....w', '....cw', '...c.w'] },
   chakram: { rows: ['...yyy', '.yyYYY', '.yY...', 'yY..YY', 'yY.Y..', 'yY.Y..', 'yY..YY', '.yY...', '.yyYYY', '...yyy'] },
   chrono: { mirror: false, rows: ['...nnnn...', '..nWWWWn..', '.nWWKWWWn.', 'nWWWKWWWWn', 'nWWWKWWWWn', 'nWWWKKKWWn', 'nWWWWWWWWn', '.nWWWWWWn.', '..nWWWWn..', '...nnnn...'] },
+  giga: { rows: ['OO..O', 'O..OO', '.....', '..yyy', 'O.yWW', 'OOyWO', 'OOyWO', 'O.yWW', '..yyy', '.....', 'O..OO', 'OO..O'] },
   boots: { mirror: false, rows: ['...OOOO....', '...OooO....', '...OooO....', '...OooO....', '...OoooOO..', '...OoooooO.', '...NNNNNNN.', '..ff.ff....', '.fy.fy.....', '..y..y.....'] },
   magnet: { rows: ['..rrr', '.rrrr', 'rrr..', 'rr...', 'rr...', 'rr...', 'rr...', 'WW...', 'WW...'] },
   nano: { rows: ['..ggg', '.gggg', 'gggWW', 'gggWW', 'gWWWW', 'gWWWW', 'gggWW', 'gggWW', '.gggg', '..GGG'] },

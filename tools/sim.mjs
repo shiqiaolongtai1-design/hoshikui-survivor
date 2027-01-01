@@ -31,7 +31,7 @@ let frames=0;
 while (G.time < end && !(a3 && G.P >= 68)) {
   frames++;
   if (G.mode==='reward'){ const k=rollCards(); takeCard(k.find(x=>ITEMS[x.id].w&&item(x.id)&&!item(x.id).evo)||k[Math.floor(rnd(k.length))]); c.rw++; G.mode='play'; hero.inv=.8; continue; }
-  if (G.mode==='dead'){ wd.push(G.wave); retryWave(); continue; }
+  if (G.mode==="dead"){ wd.push(G.sector+"-"+G.wave+(E.filter(e=>e.boss).map(e=>e.id)[0]||G.flags.head)+"["+G.items.filter(i=>ITEMS[i.id].w).map(i=>i.id).join("+")+"]"); retryWave(); continue; }
   if (G.mode==='gacha'){ spend(); const r=gacha(); c.gacha++; secs.push([(G.time-secT)/60, r.after-r.before]); secT=G.time; nextSector(); continue; }
   if (frames%600===0) spend();
   if (frames%4===0){ let ax=0, ay=0;
@@ -49,6 +49,6 @@ while (G.time < end && !(a3 && G.P >= 68)) {
 const h=(G.time-t0)/3600, q=x=>+(x/h).toFixed(1), av=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
 console.log(JSON.stringify({seed,L0,from:+(t0/3600).toFixed(1)+'h',P:fmtLog(P0)+'→'+fmtLog(G.P),paceRatio:+((G.P-P0)/((x=>{let L=P0;for(let i=0;i<2000;i++)L+=paceRate(L)*x/2000;return L-P0})(G.time-t0))).toFixed(2),
  deathsH:q(G.deaths-D0),deadWaves:wd.slice(0,14).join(','),rewardH:q(c.rw),upH:q(c.up),gemH:q(c.gem),pullH:q(c.pull),evo:c.evo,firstEvoMin:first.evo&&+first.evo.toFixed(0),sectorMin:+av(secs.map(s=>s[0])).toFixed(1),gachaX:+Math.pow(10,av(secs.map(s=>s[1]))).toFixed(2),
- bossS:c.boss?Math.round(c.bossT/c.boss):0,midS:c.mid?Math.round(c.midT/c.mid):0,maxE,lv:G.items.map(i=>i.lv).join('/'),stars:Object.values(G.sk).concat(Object.values(G.ar)).reduce((a,b)=>a+b,0),adv:+(G.P-G.T).toFixed(2),sector:G.sector+1,wave:G.wave+1,wallS:+((performance.now()-wall)/1000).toFixed(0)}));
+ bossS:c.boss?Math.round(c.bossT/c.boss):0,midS:c.mid?Math.round(c.midT/c.mid):0,maxE,cutH:q(G.cut||0),lv:G.items.map(i=>i.lv).join('/'),stars:Object.values(G.sk).concat(Object.values(G.ar)).reduce((a,b)=>a+b,0),adv:+(G.P-G.T).toFixed(2),sector:G.sector+1,wave:G.wave+1,wallS:+((performance.now()-wall)/1000).toFixed(0)}));
 if (a3) console.log(marks.map(m=>m.join(' ')).join('h, ')+'h');
 `, ctx);

@@ -22,7 +22,7 @@ const Snd = {
   },
   play(id) {
     if (!this.ac || !this.on) return;
-    const now = this.ac.currentTime, gap = { kill: .06, shot: .09, gem: .05, hurt: .2 }[id] || 0;
+    const now = this.ac.currentTime, gap = { kill: .06, shot: .09, gem: .05, cut: .07, hurt: .2 }[id] || 0;
     if (now - (this.last[id] || -9) < gap) return;
     this.last[id] = now;
     const T = (...a) => this.tone(...a);
@@ -30,6 +30,7 @@ const Snd = {
       case 'shot': T(720, 260, .07, 'square', .035); break;
       case 'kill': T(260, 70, .11, 'square', .06); break;
       case 'gem': T(980, 1500, .06, 'triangle', .07); break;
+      case 'cut': T(1900, 900, .06, 'triangle', .07); break;
       case 'hurt': T(190, 50, .25, 'sawtooth', .2); break;
       case 'boom': T(130, 28, .45, 'sawtooth', .22); break;
       case 'ui': T(520, 780, .07, 'square', .08); break;
