@@ -19,7 +19,7 @@ function newGame() {
     mode: 'title', sector: 0, wave: 0, t: 0, T: 0, P: 0, sx: 0, rb: 0, items: [], gems: 0,
     goals: [], goalN: 0, rec: {}, bossN: 0, hp: 1, kills: 0, time: 0, deaths: 0, queue: [], flags: {},
     pot: { card: .06, up: .03, gacha: 0 }, // まだ取り出していない成長（桁数）
-    zone: 0, mut: null, bonus: null, mutUp: null, mutDown: null, seen: [0],
+    zone: 0, cage: false, mut: null, bonus: null, mutUp: null, mutDown: null, seen: [0],
     coins: 10, sk: {}, ar: {}, eqS: [], eqA: {}, // スターガチャの持ち物
   };
   G.items.push({ id: 'blaster', r: 0, lv: 1 });
@@ -30,6 +30,7 @@ function resetField() {
   hero = { x: 0, y: 0, vx: 0, vy: 0, face: 1, inv: 0, lastHurt: -99, bob: 0, cds: {}, ang: 0, r: 11, sk: {}, od: 0, bar: 0, drone: 0, dcd: 0 };
   AL = []; gimReset(); gim.init = false;
   E = []; B = []; EB = []; GEM = []; FX = []; POP = []; ZN = []; BOLT = []; PICK = [];
+  syncArena(true);
 }
 
 /* ---------- 戦闘力の集計（アイテムが変わったときだけ計算する） ---------- */
@@ -93,6 +94,7 @@ const DIFF = { base: -.35, ramp: .1, len: 3, evo: .08, tier: .03, star: .2 };
 
 /* ---------- 進行 ---------- */
 function startWave(retry) {
+  syncArena();
   G.t = 0; G.flags = {};
   if (!retry) G.T += .7 * (G.P + difficulty() - G.T);
   if (!isBossWave(G.wave)) {
@@ -130,10 +132,11 @@ function spawn(id, o = {}) {
   const big = (o.elite ? 1.9 : 1 + Math.min(.4, gen * .08)) * (gi ? 1.35 : o.mini ? .62 : 1);
   const lg = foeHpLog(f, gen, (o.elite ? 26 : 1) * (gi ? 1.9 : o.mini ? .3 : 1) * tw);
   const hp = Math.pow(10, lg - G.sx);
+  if (cageOn()) { const p = o.x !== undefined ? openNear(o.x, o.y) : openSpot(o.boss ? 260 : 185); if (o.x === undefined || wallAt(o.x, o.y)) { o.x = p[0] + rnd(-12, 12); o.y = p[1] + rnd(-12, 12); } o.born = clock + (o.boss ? .1 : .7); }
   const e = {
     id, f, gen, hp, mhp: hp, lg, al: G.T, atk: f.atk * (o.elite ? 1.6 : 1) * (1 + .03 * Math.min(gen, 8)),
     x: o.x !== undefined ? o.x : hero.x + Math.cos(a) * R, y: o.y !== undefined ? o.y : hero.y + Math.sin(a) * R,
-    r: f.r * big, h: f.h * big, sp: f.sp * (o.elite ? .85 : 1) * (mut('rush') && !o.boss ? 1.22 : o.mini ? 1.2 : 1) * rnd(.9, 1.1), mini: !!o.mini, sunk: 0, bq: rnd(3, 9), kx: 0, ky: 0, fl: 0, ph: rnd(TAU),
+    r: f.r * big, h: f.h * big, sp: f.sp * (o.elite ? .85 : 1) * (mut('rush') && !o.boss ? 1.22 : o.mini ? 1.2 : 1) * rnd(.9, 1.1), mini: !!o.mini, born: o.born || 0, sunk: 0, bq: rnd(3, 9), kx: 0, ky: 0, fl: 0, ph: rnd(TAU),
     cd: rnd(1, 3), st: 0, cs: 0, cc: 0, cl: 0, frz: 0, bid: 0, elite: !!o.elite, boss: !!o.boss, mid: !!o.mid, dead: false, slow: 0, face: 1,
   };
   E.push(e);
@@ -174,10 +177,11 @@ function director(dt) {
     }
     if (G.t >= WAVE_TIME) { G.wave++; startWave(); return; }
   }
-  const cap = isBoss ? 46 : Math.min(240, 50 + w * 16);
+  const cap = Math.round((isBoss ? 46 : Math.min(240, 50 + w * 16)) * (G.cage ? .5 : 1)); // 狭い場内では数を減らす
   let rate = isBoss ? 2.2 : Math.min(12, 2.6 + w * .8);
   if (E.length < cap * .3) rate *= 2;
   if (mut('giant')) rate *= .58;
+  if (G.cage) rate *= .72;
   F.acc = (F.acc || 0) + rate * dt;
   while (F.acc >= 1) {
     F.acc--;
@@ -200,6 +204,7 @@ const GOAL_TYPES = {
   gem:   { n: g => `クリスタルを${g.need}個集める`, need: () => goalNeed(1200, 3600) },
   safe:  { n: g => `${g.need}秒間ダメージを受けない`, need: () => Math.round((100 + 50 * goalK()) * warm()) },
   move:  { n: g => `${g.need}m 探索する`, need: () => goalNeed(2600, 3000) },
+  spike: { n: g => `敵をとげに${g.need}回ぶつける`, need: () => Math.max(4, Math.round(goalNeed(25, 60) * (zoneIdx() === 1 ? 5 : 1))) },
   gim:   { n: g => ZONES[g.z].gl.replace('%', g.need), need: () => Math.max(1, Math.round(ZONES[zoneIdx()].gn * (.5 + .5 * goalK()) * warm())) },
   head:  { n: g => `${FOES[g.id].n}を${g.need}体倒す`, need: () => goalNeed(500, 1100) },
 };
@@ -208,7 +213,7 @@ const warm = () => Math.min(1, .07 + G.goalN * .045); // 最初の20個ほどは
 const goalNeed = (a, b) => Math.round((a + (b - a) * goalK()) * warm() * rnd(.85, 1.15) / 5) * 5;
 function addGoal() {
   const have = G.goals.map(g => g.k);
-  let ks = Object.keys(GOAL_TYPES).filter(k => !have.includes(k) && (k !== 'head' || !isBossWave(G.wave)));
+  let ks = Object.keys(GOAL_TYPES).filter(k => !have.includes(k) && (k !== 'head' || !isBossWave(G.wave)) && (k !== 'spike' || G.cage));
   const k = have.includes('kill') || have.includes('head') ? (ks.includes('gim') && (G.goalN === 1 || rnd() < .5) ? 'gim' : pick(ks.filter(k => k !== 'kill' && k !== 'head'))) : (G.goalN && ks.includes('head') && rnd() < .4 ? 'head' : 'kill');
   const g = { k, need: G.goalN === 0 ? 14 : GOAL_TYPES[k].need(), v: 0 };
   if (k === 'head') g.id = headline(G.sector, G.wave);
@@ -336,20 +341,22 @@ function gacha(keepId) {
 }
 function nextSector(route) {
   G.sector++; G.wave = 0; G.hp = 1; Snd.boss = false;
-  G.zone = null; G.mut = G.bonus = null; if (route) takeRoute(route); G.zone = zoneIdx();
+  for (const g of GEM) G.gems += g.v; for (const p of PICK) if (p.k === 'box') G.queue.push('box'); // 拾い残しは持っていく
+  GEM = []; PICK = [];
+  G.zone = null; G.cage = false; G.mut = G.bonus = null; if (route) takeRoute(route); G.zone = zoneIdx();
   if (!G.seen.includes(G.zone)) G.seen.push(G.zone);
-  gimReset(); gim.init = false;
+  gimReset(); gim.init = false; syncArena(true);
   E = []; EB = []; ZN = []; B = []; AL = [];
   startWave();
   G.mode = 'play';
-  const z = ZONES[G.zone]; UI.banner('new', z.n, z.g, z.h);
+  const z = ZONES[G.zone]; UI.banner('new', z.n + (G.cage ? '・とげの檻' : ''), z.g, z.h); if (G.cage) UI.banner('elite', 'とげの檻', '触れるとダメージ', z.cg);
 }
 
 /* ---------- セーブ ---------- */
 function save() {
   try {
-    const { P, pot, zone, mut, bonus, mutUp, mutDown, seen, sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA } = G;
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ P, pot, zone, mut, bonus, mutUp, mutDown, seen, sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA }));
+    const { P, pot, zone, cage, mut, bonus, mutUp, mutDown, seen, sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA } = G;
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ P, pot, zone, cage, mut, bonus, mutUp, mutDown, seen, sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA }));
   } catch (e) { /* 保存できない環境でも遊べる */ }
 }
 function hasOldSave() { try { return !!localStorage.getItem(OLD_SAVE_KEY); } catch (e) { return false; } }
@@ -675,6 +682,7 @@ function bullets(dt) {
   for (const b of EB) {
     b.t -= dt; b.x += b.vx * dt; b.y += b.vy * dt;
     if (b.cut) continue;
+    if (ARENA && wallAt(b.x, b.y)) { b.t = 0; continue; } // とげブロックは敵の弾を防ぐ
     if ((b.x - hero.x) ** 2 + (b.y - hero.y) ** 2 < (b.r + (hero.bar > clock ? barR() : hero.r)) ** 2) { hurt(b.atk, b.al); b.t = 0; }
   }
 }
@@ -682,16 +690,20 @@ function bullets(dt) {
 /* ---------- 敵AI ---------- */
 function shoot(e, a, sp, r = 6, m = 1, hv = false) { if (EB.length < MAX_EB) EB.push({ x: e.x, y: e.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r, t: 4, atk: e.atk * m, al: e.al, hv }); }
 function foes(dt) {
-  const far = Math.hypot(view.w, view.h) / 2 + 220;
+  const far = Math.hypot(view.w, view.h) / 2 + 220, cage = cageOn();
+  if (cage) flow(dt);
   for (let i = 0; i < E.length; i++) {
     const e = E[i]; if (e.dead) continue;
     let dx = hero.x - e.x, dy = hero.y - e.y; const d = Math.hypot(dx, dy) || 1; dx /= d; dy /= d;
-    if (d > far) { // 置き去りにした敵は進行方向側へ回す
+    if (cage) cageFoe(e);
+    if (e.dead) continue;
+    if (d > far && !cage) { // 置き去りにした敵は進行方向側へ回す
       const a = Math.atan2(input.y, input.x) + rnd(-1.1, 1.1), R = far - 150;
       if (e.boss || input.x || input.y) { e.x = hero.x + Math.cos(a) * R; e.y = hero.y + Math.sin(a) * R; }
     }
     e.fl -= dt;
-    if (e.frz > clock) continue;
+    if (e.frz > clock || e.born > clock) continue;
+    const fd = cage && !e.boss ? flowDir(e.x, e.y) : null; if (fd) { dx = fd[0]; dy = fd[1]; } // 壁ごしのときは回り込む
     e.cd -= dt;
     let mx = dx, my = dy, sp = e.sp;
     if (e.boss) { const m = bossAI(e, dt, dx, dy, d); mx = m[0]; my = m[1]; sp = m[2]; }
@@ -700,7 +712,7 @@ function foes(dt) {
       case 'zig': { const s = Math.sin(clock * 1.6 + e.ph) > 0 ? .9 : -.9; mx = dx - dy * s; my = dy + dx * s; break; }
       case 'shoot':
         if (d < 190) sp *= -.35;
-        if (e.cd < 0 && d < 330) { e.cd = rnd(2.4, 3.8); const a = Math.atan2(dy, dx), n = e.elite ? 2 : e.gen >= 2 && rnd() < .35 ? 1 : 0; for (let q = -n; q <= n; q++) shoot(e, a + q * .24, 135); }
+        if (e.cd < 0 && d < 330 && !fd) { e.cd = rnd(2.4, 3.8); const a = Math.atan2(dy, dx), n = e.elite ? 2 : e.gen >= 2 && rnd() < .35 ? 1 : 0; for (let q = -n; q <= n; q++) shoot(e, a + q * .24, 135); }
         break;
       case 'dash':
         if (e.st > 0) { e.st -= dt; mx = e.dx; my = e.dy; sp *= 4.2; }
@@ -712,7 +724,7 @@ function foes(dt) {
         else if (d < 48) e.st = .75;
         break;
       case 'blink':
-        if (e.cd < 0) { e.cd = rnd(3, 5); if (d < 320 && d > 90) { const a = rnd(TAU); burst(e.x, e.y, 3, 60); e.x = hero.x + Math.cos(a) * 130; e.y = hero.y + Math.sin(a) * 130; } }
+        if (e.cd < 0) { e.cd = rnd(3, 5); if (d < 320 && d > 90) { const a = rnd(TAU); if (cage && wallAt(hero.x + Math.cos(a) * 130, hero.y + Math.sin(a) * 130)) break; burst(e.x, e.y, 3, 60); e.x = hero.x + Math.cos(a) * 130; e.y = hero.y + Math.sin(a) * 130; } }
         break;
     }
     if (mut('barrage') && !e.boss && !e.mini && (e.bq -= dt) < 0) { e.bq = rnd(6, 11); if (d < 340 && d > 90) shoot(e, Math.atan2(dy, dx), 130, 5, .7); }
@@ -763,6 +775,8 @@ function update(dt) {
   const l = Math.hypot(input.x, input.y), m = l > 1 ? 1 / l : 1;
   gimMove(dt, input.x * m * S.speed, input.y * m * S.speed);
   if (l > .1) { hero.bob += dt * 11; if (Math.abs(input.x) > .1) hero.face = input.x < 0 ? -1 : 1; progress('move', Math.hypot(hero.vx, hero.vy) * dt / 20); }
+  if (cageOn()) cageHero();
+  if (G.mode !== 'play') return;
   G.hp = Math.min(1, G.hp + (mut('drought') ? 0 : S.regen * dt));
   progress('safe', dt);
   const grow = paceRate(G.P) * dt; for (const k in SHARE) G.pot[k] += grow * SHARE[k];
@@ -830,6 +844,7 @@ function draw() {
     cx.drawImage(t, Math.round((x + ox) * k) / k, Math.round((y + oy) * k) / k, N + .6, N + .6);
   cx.setTransform(k, 0, 0, k, ox * k, oy * k);
   const L = -ox - 70, R = -ox + w + 70, U = -oy - 70, D = -oy + h + 130;
+  if (cageOn()) drawArena(L, R, U, D);
   gimUnder(L, R, U, D);
 
   for (const q of ZN) { cx.fillStyle = 'rgba(255,70,70,.18)'; cx.strokeStyle = '#ff5d57'; cx.lineWidth = 2; cx.beginPath(); cx.arc(q.x, q.y, q.r, 0, TAU); cx.fill(); cx.stroke(); cx.fillStyle = 'rgba(255,70,70,.35)'; cx.beginPath(); cx.arc(q.x, q.y, q.r * clamp(1 - q.t / q.t0, 0, 1), 0, TAU); cx.fill(); }
@@ -855,7 +870,8 @@ function draw() {
     if (!drawn && e.y > hero.y) { drawHero(); drawn = true; }
     const b = Math.sin(clock * 9 + e.ph) * .06;
     if (e.elite) { cx.strokeStyle = '#ffe14d'; cx.lineWidth = 2; cx.setLineDash([6, 5]); cx.lineDashOffset = -clock * 20; cx.beginPath(); cx.ellipse(e.x, e.y + e.r * .75, e.r * 1.2, e.r * .5, 0, 0, TAU); cx.stroke(); cx.setLineDash([]); }
-    put(sprite(e.id, e.gen, e.fl > 0, e.face < 0), e.x, e.y + e.r * .9, e.h, 1 - b, 1 + b);
+    const bo = e.born > clock ? clamp(1 - (e.born - clock) / .7, .05, 1) : 1;
+    put(sprite(e.id, e.gen, e.fl > 0, e.face < 0), e.x, e.y + e.r * .9, e.h * bo, 1 - b, 1 + b);
     if (e.elite) { cx.fillStyle = '#140c22'; cx.fillRect(e.x - 26, e.y - e.h * .6 - 8, 52, 6); cx.fillStyle = '#ff5d57'; cx.fillRect(e.x - 25, e.y - e.h * .6 - 7, 50 * clamp(e.hp / e.mhp, 0, 1), 4); }
   }
   if (!drawn) drawHero();

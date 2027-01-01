@@ -17,12 +17,18 @@ const GIM_SET = [
   null,
 ];
 function gimPlace(c, first) {
+  if (cageOn()) {
+    const q = openSpot(first ? 90 : 130, c.k !== 'mush' && c.k !== 'ice'), gap = { mush: 62, ice: 84, sand: 200, gas: 200, tower: 260 }[c.k];
+    if (!GM.some(g => Math.hypot(g.x - q[0], g.y - q[1]) < gap)) GM.push(gimNew(c, q[0], q[1]));
+    return;
+  }
   const a = rnd(TAU), d = first ? rnd(c.lo, c.hi) : rnd(Math.max(c.lo, 300), c.hi + 60);
   const x = hero.x + Math.cos(a) * d, y = hero.y + Math.sin(a) * d;
   const gap = c.k === 'mush' ? 70 : c.k === 'ice' ? 90 : 210;
   if (GM.some(g => Math.hypot(g.x - x, g.y - y) < gap)) return;
-  GM.push({ k: c.k, x, y, hp: c.hp, t: 0, fuse: 0, r: { mush: 16, sand: 88, ice: 18, gas: 58, tower: 72 }[c.k], burn: 0, own: 0, hack: 0, cd: rnd(1, 2), fl: 0 });
+  GM.push(gimNew(c, x, y));
 }
+const gimNew = (c, x, y) => ({ k: c.k, x, y, hp: c.hp, t: 0, fuse: 0, r: { mush: 16, sand: 88, ice: 18, gas: 58, tower: 72 }[c.k] * (c.k === 'sand' && G.cage ? .8 : 1), burn: 0, own: 0, hack: 0, cd: rnd(1, 2), fl: 0 });
 
 /* 自機の動き。氷の上では滑り、砂嵐では流され、流砂では足が鈍る */
 function gimMove(dt, tx, ty) {
@@ -59,7 +65,7 @@ function iceBreak(g) {
 function mushBoom(g) {
   g.dead = true; shake = Math.max(shake, 4); Snd.play('boom');
   FX.push({ ring: 125, x: g.x, y: g.y, t: .35, t0: .35, c: '#7de0a8' }); burst(g.x, g.y, 10, 200);
-  let n = 0; near(g.x, g.y, 118, (e, dx, dy) => { const d = Math.hypot(dx, dy) || 1; n++; hit(e, S.A * 6, dx / d * 120, dy / d * 120, null, true); });
+  let n = 0; near(g.x, g.y, 118, (e, dx, dy) => { const d = Math.hypot(dx, dy) || 1; n++; const kb = G.cage ? 460 : 120; hit(e, S.A * 6, dx / d * kb, dy / d * kb, null, true); });
   if (n) progress('gim', n);
   for (const o of GM) if (o !== g && o.k === 'mush' && !o.dead && !o.fuse && Math.hypot(o.x - g.x, o.y - g.y) < 165) o.fuse = .22;
 }
@@ -97,8 +103,9 @@ function gimUpdate(dt) {
     if (!l) l = gim.light = { x: hero.x, y: hero.y, a: rnd(TAU), r: 175, n: 4 };
     l.n -= dt; if (l.n <= 0) { l.n = rnd(4, 8); l.a += rnd(-1.5, 1.5); }
     l.x += Math.cos(l.a) * 40 * dt; l.y += Math.sin(l.a) * 40 * dt; l.r = 172 + Math.sin(clock * .7) * 22;
+    if (cageOn()) { const mx = (AW / 2 - 3) * TILE, my = (AH / 2 - 3) * TILE; if (Math.abs(l.x) > mx || Math.abs(l.y) > my) { l.a = Math.atan2(-l.y, -l.x) + rnd(-.5, .5); l.x = clamp(l.x, -mx, mx); l.y = clamp(l.y, -my, my); } }
     const d = Math.hypot(l.x - hero.x, l.y - hero.y);
-    if (d > 520) { const a = Math.atan2(l.y - hero.y, l.x - hero.x); l.x = hero.x + Math.cos(a) * 330; l.y = hero.y + Math.sin(a) * 330; }
+    if (d > 520 && !G.cage) { const a = Math.atan2(l.y - hero.y, l.x - hero.x); l.x = hero.x + Math.cos(a) * 330; l.y = hero.y + Math.sin(a) * 330; }
     gim.hot = d < l.r;
     if (gim.hot) progress('gim', dt); else drain(.014 * dt);
   } else gim.hot = false;
@@ -106,7 +113,7 @@ function gimUpdate(dt) {
   for (const g of GM) {
     g.t += dt; g.fl -= dt;
     const d = Math.hypot(g.x - hero.x, g.y - hero.y);
-    if (d > 760) { g.dead = true; continue; }
+    if (d > 760 && !G.cage) { g.dead = true; continue; }
     if (g.k === 'mush') {
       if (d < g.r + 12 && !g.fuse) g.fuse = .6;
       if (g.fuse) { g.fuse -= dt; if (g.fuse <= 0) mushBoom(g); }
@@ -183,17 +190,18 @@ function rollRoutes() {
   const all = ZONES.map((_, i) => i).filter(i => i !== zoneIdx()).sort(() => rnd() - .5), seen = G.seen || [];
   const zs = [...all.filter(i => !seen.includes(i) && i !== zoneIdx()), ...all.filter(i => seen.includes(i))].slice(0, 3);
   const ms = Object.keys(MUTS).sort(() => rnd() - .5), bs = Object.keys(BONUS).sort(() => rnd() - .5);
+  const cages = [true, false, rnd() < .5].sort(() => rnd() - .5); // 無限に動ける版と、とげに囲まれた版を必ず1つずつ出す
   return zs.map((z, k) => {
-    const m = k === 0 || G.sector < 1 ? null : ms[k], r = { zone: z, mut: m, bonus: k === 0 && G.sector >= 1 ? null : bs[k] };
+    const m = k === 0 || G.sector < 1 ? null : ms[k], r = { zone: z, cage: cages[k], mut: m, bonus: k === 0 && G.sector >= 1 ? null : bs[k] };
     if (m === 'storm') { const at = Object.keys(ATTRS).sort(() => rnd() - .5); r.up = at[0]; r.down = at[1]; }
     return r;
   });
 }
 function takeRoute(r) {
-  Object.assign(G, { zone: r.zone, mut: r.mut || null, bonus: r.bonus || null, mutUp: r.up || null, mutDown: r.down || null });
+  Object.assign(G, { zone: r.zone, cage: !!r.cage, mut: r.mut || null, bonus: r.bonus || null, mutUp: r.up || null, mutDown: r.down || null });
   if (r.bonus === 'coin') G.coins += 15;
   if (r.bonus === 'rank') { for (const i of G.items) i.r++; recompute(); }
   if (r.bonus === 'card') G.queue.push('bonus', 'bonus');
-  G.goals = G.goals.filter(g => g.k !== 'gim');
+  G.goals = G.goals.filter(g => g.k !== 'gim' && g.k !== 'spike');
 }
 const mutText = (m, up, down) => m === 'storm' ? `${ATTRS[up].n}の威力が1.5倍、${ATTRS[down].n}は0.6倍` : MUTS[m].d;

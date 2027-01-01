@@ -46,7 +46,7 @@ const UI = {
   },
   wave() {
     const z = ZONES[zoneIdx()];
-    $('zone').innerHTML = `セクター${G.sector + 1}<br>${z.n}${G.mut ? `<br><em>異変：${MUTS[G.mut].n}</em>` : ''}`;
+    $('zone').innerHTML = `セクター${G.sector + 1}<br>${z.n}${G.cage ? '<br><em>とげの檻</em>' : ''}${G.mut ? `<br><em>異変：${MUTS[G.mut].n}</em>` : ''}`;
     $('steps').innerHTML = Array.from({ length: WAVES }, (_, i) => `<i class="${isBossWave(i) ? 'b ' : ''}${i < G.wave ? 'done' : i === G.wave ? 'now' : ''}"></i>`).join('');
   },
   banner(kind, top, name, sub, foe) {
@@ -221,11 +221,12 @@ const UI = {
     this.show(`<h2>セクター${G.sector + 2}の降下地点</h2><p>地形と異変を見て、行き先を1つ選ぶ。</p>
       <div class="cards">${R.map((r, i) => { const z = ZONES[r.zone];
         return `<button class="route" data-a="route" data-i="${i}" style="--z:${z.b};--p:${z.p}" ${i ? '' : 'data-focus'}>
-          <b>${z.n}</b><span class="g">${z.g}</span><span>${z.h}</span>
+          ${r.cage ? `<img class="map" src="${arenaMap(r.zone)}" alt="間取り">` : ''}<b>${z.n}</b><span class="g">${z.g}</span><span>${z.h}</span>
+          <span class="k ${r.cage ? 'cage' : ''}"><i>広さ</i>${r.cage ? 'とげの檻：' + z.cg : '無限：どこまでも動ける'}</span>
           ${r.mut ? `<span class="m"><i>異変</i>${MUTS[r.mut].n}：${mutText(r.mut, r.up, r.down)}</span>` : '<span class="m no"><i>異変</i>なし</span>'}
           <span class="b"><i>報酬</i>${r.bonus ? BONUS[r.bonus].n : 'なし'}</span></button>`; }).join('')}</div>`);
   },
-  here() { const z = ZONES[zoneIdx()]; return `<div class="here"><b>${z.n}：${z.g}</b><span>${z.h}</span>${G.mut ? `<span class="m">異変「${MUTS[G.mut].n}」：${mutText(G.mut, G.mutUp, G.mutDown)}</span>` : ''}</div>`; },
+  here() { const z = ZONES[zoneIdx()]; return `<div class="here"><b>${z.n}：${z.g}</b><span>${z.h}</span>${G.cage ? `<span class="m">とげの檻：${z.cg}。とげに触れるとダメージ。敵の弾はブロックで防げる</span>` : ''}${G.mut ? `<span class="m">異変「${MUTS[G.mut].n}」：${mutText(G.mut, G.mutUp, G.mutDown)}</span>` : ''}</div>`; },
 
   act(b) {
     const a = b.dataset.a; Snd.init();
