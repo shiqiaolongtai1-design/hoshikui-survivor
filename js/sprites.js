@@ -71,6 +71,12 @@ const ART = {
   laserX: { rows: ['yy...n', 'CCy.nn', 'CCNnnr', 'CCNnrW', 'CCNnnr', 'CCy.nn', 'yy.rrr', '...rWW', '...rWW', '..rrWW', '..r.WW', '.r..rW'] },
   chakramX: { rows: ['r..RRR', '.rRrrr', '.RrRR.', 'RrR..R', 'RrR.Rr', 'RrRRrW', 'RrRRrW', 'RrR.Rr', 'RrR..R', '.RrRR.', '.rRrrr', 'r..RRR'] },
 
+  // 地形の仕掛け
+  mush: { spots: [[3, 3, 'W'], [4, 3, 'W'], [3, 4, 'W'], [9, 2, 'W'], [10, 5, 'W'], [7, 5, 'W']], rows: ['....TTT', '..TTccc', '.TTcccc', '.Tccccc', 'TTccccc', 'Ttccccc', 'tttcccc', '.tttttt', '....WWW', '....WKW', '....WWW', '...wWWW', '...AAAA'] },
+  icecry: { mirror: false, rows: ['.....cc.....', '....cWWc....', '....cWTc..c.', '..c.cWTc.cWc', '.cWccWTTccWT', '.cWTcWTTccWT', '.cWTcWTTtcTT', '.cWTcWTTtcTt', 'ccTTcWTTtcTt', 'cWTTcTTTtcTt', 'cTTtcTTtttTt', '.ttttttttt..'] },
+  tower: { rows: ['....r', '...rr', '..NNN', '.NnRr', '.NnrW', '.NnRr', '..NNN', '...nN', '...nN', '...nn', '..NnN', '..nnN', '.NNNN', 'NNkkk', 'kkkkk'] },
+  towerOn: { rows: ['....g', '...gg', '..NNN', '.NnGg', '.NngW', '.NnGg', '..NNN', '...nN', '...nN', '...nn', '..NnN', '..nnN', '.NNNN', 'NNkkk', 'kkkkk'] },
+
   // スキル
   nova: { rows: ['....y', 'y...y', '.y.yy', '..yff', '..fWW', 'yyfWW', '..fWW', '..yff', '.y.yy', 'y...y', '....y'] },
   freeze: { rows: ['....c', '.c.cc', '..c.W', 'c.c.c', '.cccW', 'WcWWW', '.cccW', 'c.c.c', '..c.W', '.c.cc', '....c'] },

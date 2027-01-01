@@ -146,10 +146,10 @@ const FOES = {
 };
 const FOE_IDS = Object.keys(FOES);
 const BOSSES = {
-  bossSlime: { n: 'キングブロブ', weak: 'shot', res: 'blade',   hp: 130, atk: .16, sp: 58, r: 44, h: 104, pat: ['charge', 'summon', 'ring'] },
-  bossWorm:  { n: 'マザーワーム', weak: 'blade', res: 'grav',   hp: 140, atk: .16, sp: 50, r: 44, h: 116, pat: ['fan', 'slam', 'summon', 'fan'] },
-  bossMech:  { n: 'タイタン零式', weak: 'volt', res: 'beam',   hp: 155, atk: .17, sp: 46, r: 46, h: 116, pat: ['slam', 'ring', 'charge', 'fan'] },
-  bossXeno:  { n: '星帝ゼノ', weak: 'beam', res: 'shot',       hp: 170, atk: .18, sp: 56, r: 44, h: 122, pat: ['ring', 'charge', 'slam', 'fan', 'summon'] },
+  bossSlime: { n: 'キングブロブ', weak: 'shot', res: 'blade',   hp: 190, atk: .16, sp: 58, r: 44, h: 104, pat: ['charge', 'summon', 'ring'] },
+  bossWorm:  { n: 'マザーワーム', weak: 'blade', res: 'grav',   hp: 205, atk: .16, sp: 50, r: 44, h: 116, pat: ['fan', 'slam', 'summon', 'fan'] },
+  bossMech:  { n: 'タイタン零式', weak: 'volt', res: 'beam',   hp: 225, atk: .17, sp: 46, r: 46, h: 116, pat: ['slam', 'ring', 'charge', 'fan'] },
+  bossXeno:  { n: '星帝ゼノ', weak: 'beam', res: 'shot',       hp: 250, atk: .18, sp: 56, r: 44, h: 122, pat: ['ring', 'charge', 'slam', 'fan', 'summon'] },
 };
 const BOSS_IDS = Object.keys(BOSSES);
 const GEN_NAME = ['改', '真', '極', '神', '銀河', '創世'];
@@ -172,11 +172,30 @@ function headline(sector, wave) {
 }
 const clampI = (v, a, b) => v < a ? a : v > b ? b : v;
 
+// g=ギミック名 h=説明 gl=そのギミックを使う目標 gn=目標の数
 const ZONES = [
-  { n: '菌糸の平原',     a: '#3a2a55', b: '#46336a', c: '#2f2146', p: '#7de0a8' },
-  { n: '紅砂クレーター', a: '#5a2e36', b: '#6d3a3c', c: '#46222d', p: '#ffb45c' },
-  { n: '氷晶の台地',     a: '#29436a', b: '#33547e', c: '#1f3455', p: '#a8f0ff' },
-  { n: '硫黄の湿原',     a: '#3f4a2a', b: '#4e5b32', c: '#313a21', p: '#e8f05c' },
-  { n: '機械都市の廃墟', a: '#343a4c', b: '#41495f', c: '#282d3d', p: '#ff7a8c' },
-  { n: '星核への大穴',   a: '#2a1838', b: '#381f48', c: '#1e102a', p: '#ff8cf0' },
+  { n: '菌糸の平原',     g: '爆発キノコ', h: '近くの敵を攻撃するか、自分で触れると爆発する。並んだキノコは連鎖する', gl: 'キノコの爆発に敵を%体巻き込む', gn: 130, a: '#3a2a55', b: '#46336a', c: '#2f2146', p: '#7de0a8' },
+  { n: '紅砂クレーター', g: '砂嵐と流砂', h: '砂嵐は全員を風下へ流す。流砂にはまった敵は遅くなり、受けるダメージが1.6倍', gl: '流砂の中の敵を%体倒す', gn: 170, a: '#5a2e36', b: '#6d3a3c', c: '#46222d', p: '#ffb45c' },
+  { n: '氷晶の台地',     g: '滑る床と氷晶', h: '足元が滑る。氷晶を砕くと、破片が飛んで周囲の敵が凍る', gl: '氷晶を%個砕く', gn: 16, a: '#29436a', b: '#33547e', c: '#1f3455', p: '#a8f0ff' },
+  { n: '硫黄の湿原',     g: '引火する毒沼', h: '毒沼に入るとHPが減る。弾・光・雷で攻撃すると燃え上がり、中の敵を焼く', gl: '毒沼を%回燃やす', gn: 30, a: '#3f4a2a', b: '#4e5b32', c: '#313a21', p: '#e8f05c' },
+  { n: '機械都市の廃墟', g: '制御塔', h: '塔は敵の砲台。輪の中に3秒とどまると乗っ取れて、25秒間味方になる', gl: '制御塔を%基乗っ取る', gn: 3, a: '#343a4c', b: '#41495f', c: '#282d3d', p: '#ff7a8c' },
+  { n: '星核への大穴',   g: '闇と星の光', h: '光の中では与えるダメージが1.35倍。外の闇ではHPが減っていく。光は動き続ける', gl: '光の中で%秒戦う', gn: 150, a: '#2a1838', b: '#381f48', c: '#1e102a', p: '#ff8cf0' },
 ];
+
+/* ---------- 異変と報酬（圧縮のあとに選ぶ行き先につく） ---------- */
+const MUTS = {
+  giant:   { n: '巨大種',   d: '敵が大きく硬くなるが、数は減る', hard: 1 },
+  rush:    { n: '疾走',     d: '敵の足が速くなる', hard: 2 },
+  barrage: { n: '弾幕',     d: 'どの敵も弾を撃ってくる（斬撃で消せる）', hard: 2 },
+  split:   { n: '分裂',     d: '倒した敵が2体の小型に分かれる', hard: 1 },
+  twin:    { n: '双子',     d: '中ボスとボスが2体ずつ現れる', hard: 2 },
+  hunt:    { n: '賞金首',   d: '大型個体が3倍現れ、コインも増える', hard: 1 },
+  drought: { n: '枯渇',     d: '自然回復しないが、敵を倒すと少し回復する', hard: 1 },
+  storm:   { n: '属性嵐',   d: '', hard: 0 }, // 強まる属性と弱まる属性は行き先ごとに決まる
+};
+const BONUS = {
+  coin:  { n: 'スターコイン +15',         d: '降下するとすぐにもらえる' },
+  gem:   { n: 'クリスタル 1.5倍',         d: 'このセクターの間ずっと' },
+  card:  { n: 'カードを2回選べる',         d: '降下するとすぐに選べる' },
+  rank:  { n: '全装備のランク +1',         d: '降下するとすぐに上がる' },
+};

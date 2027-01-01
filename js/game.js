@@ -19,6 +19,7 @@ function newGame() {
     mode: 'title', sector: 0, wave: 0, t: 0, T: 0, P: 0, sx: 0, rb: 0, items: [], gems: 0,
     goals: [], goalN: 0, rec: {}, bossN: 0, hp: 1, kills: 0, time: 0, deaths: 0, queue: [], flags: {},
     pot: { card: .06, up: .03, gacha: 0 }, // まだ取り出していない成長（桁数）
+    zone: 0, mut: null, bonus: null, mutUp: null, mutDown: null, seen: [0],
     coins: 10, sk: {}, ar: {}, eqS: [], eqA: {}, // スターガチャの持ち物
   };
   G.items.push({ id: 'blaster', r: 0, lv: 1 });
@@ -27,7 +28,7 @@ function newGame() {
 }
 function resetField() {
   hero = { x: 0, y: 0, vx: 0, vy: 0, face: 1, inv: 0, lastHurt: -99, bob: 0, cds: {}, ang: 0, r: 11, sk: {}, od: 0, bar: 0, drone: 0, dcd: 0 };
-  AL = [];
+  AL = []; gimReset(); gim.init = false;
   E = []; B = []; EB = []; GEM = []; FX = []; POP = []; ZN = []; BOLT = []; PICK = [];
 }
 
@@ -88,7 +89,7 @@ function difficulty() {
   const stars = [G.sk, G.ar].reduce((s, b) => s + Object.values(b).reduce((x, y) => x + y, 0), 0);
   return DIFF.base + DIFF.ramp * (1 - Math.exp(-u / DIFF.len)) + DIFF.evo * evo + DIFF.tier * tier + DIFF.star * Math.min(1, stars / 200);
 }
-const DIFF = { base: -.31, ramp: .1, len: 3, evo: .08, tier: .03, star: .2 };
+const DIFF = { base: -.35, ramp: .1, len: 3, evo: .08, tier: .03, star: .2 };
 
 /* ---------- 進行 ---------- */
 function startWave(retry) {
@@ -125,31 +126,33 @@ function spawn(id, o = {}) {
   const gen = o.boss ? o.gen : foeGen(id);
   const R = Math.hypot(view.w, view.h) / 2 + 40 + (o.boss ? 0 : rnd(50));
   const a = o.a === undefined ? rnd(TAU) : o.a;
-  const big = o.elite ? 1.9 : 1 + Math.min(.4, gen * .08);
-  const lg = foeHpLog(f, gen, o.elite ? 26 : 1);
+  const gi = mut('giant') && !o.boss && !o.mini ? 1 : 0, tw = o.boss && mut('twin') ? .62 : 1;
+  const big = (o.elite ? 1.9 : 1 + Math.min(.4, gen * .08)) * (gi ? 1.35 : o.mini ? .62 : 1);
+  const lg = foeHpLog(f, gen, (o.elite ? 26 : 1) * (gi ? 1.9 : o.mini ? .3 : 1) * tw);
   const hp = Math.pow(10, lg - G.sx);
   const e = {
     id, f, gen, hp, mhp: hp, lg, al: G.T, atk: f.atk * (o.elite ? 1.6 : 1) * (1 + .03 * Math.min(gen, 8)),
     x: o.x !== undefined ? o.x : hero.x + Math.cos(a) * R, y: o.y !== undefined ? o.y : hero.y + Math.sin(a) * R,
-    r: f.r * big, h: f.h * big, sp: f.sp * (o.elite ? .85 : 1) * rnd(.9, 1.1), kx: 0, ky: 0, fl: 0, ph: rnd(TAU),
+    r: f.r * big, h: f.h * big, sp: f.sp * (o.elite ? .85 : 1) * (mut('rush') && !o.boss ? 1.22 : o.mini ? 1.2 : 1) * rnd(.9, 1.1), mini: !!o.mini, sunk: 0, bq: rnd(3, 9), kx: 0, ky: 0, fl: 0, ph: rnd(TAU),
     cd: rnd(1, 3), st: 0, cs: 0, cc: 0, cl: 0, frz: 0, bid: 0, elite: !!o.elite, boss: !!o.boss, mid: !!o.mid, dead: false, slow: 0, face: 1,
   };
   E.push(e);
   return e;
 }
 // 中ボス：いつもの敵の巨大な個体。ボスと同じ攻撃をしてくる
-function midFoe(id) { const f = FOES[id]; return { ...f, n: '巨大' + f.n, hp: 68, atk: .14, sp: 50, r: f.r * 2.5, h: f.h * 2.7, pat: ['charge', 'ring', 'summon'] }; }
+function midFoe(id) { const f = FOES[id]; return { ...f, n: '巨大' + f.n, hp: 92, atk: .14, sp: 50, r: f.r * 2.5, h: f.h * 2.7, pat: ['charge', 'ring', 'summon'] }; }
 function spawnBoss() {
+  const twin = (id, o) => { if (mut('twin')) { const b = spawn(id, { ...o, a: Math.PI / 2 }); b.pi = 1; b.cd = 3.6; } };
   if (G.wave === MID) {
     const id = headline(G.sector, MID - 1 - G.sector % 3), e = spawn(id, { boss: true, mid: true, gen: foeGen(id), a: -Math.PI / 2 });
-    e.pi = 0; e.cd = 2.4; G.flags.boss = e; Snd.boss = true;
+    e.pi = 0; e.cd = 2.4; G.flags.boss = e; Snd.boss = true; twin(id, { boss: true, mid: true, gen: foeGen(id) });
     UI.banner('warn', '中ボス出現', e.f.n + genName(e.gen), 'HP ' + fmtLog(e.lg), e.f); Snd.play('warn');
     return;
   }
   const id = BOSS_IDS[G.bossN % BOSS_IDS.length], gen = Math.floor(G.bossN / BOSS_IDS.length);
   const e = spawn(id, { boss: true, gen, a: -Math.PI / 2 });
   e.pi = 0; e.cd = 2.4;
-  G.flags.boss = e; Snd.boss = true;
+  G.flags.boss = e; Snd.boss = true; twin(id, { boss: true, gen });
   const r = G.rec[id];
   UI.banner('warn', r ? 'ボス再来！' : 'ボス出現', BOSSES[id].n + genName(gen), 'HP ' + fmtLog(e.lg) + (r ? `（前回の ${fmtLog(Math.max(0, e.lg - r.lg))}倍）` : ''), e.f);
   Snd.play('warn');
@@ -164,8 +167,8 @@ function director(dt) {
     if (F.midWon) { F.midWon -= dt; if (F.midWon <= 0) { G.wave++; startWave(); return; } }
   } else {
     if (!F.live && G.t >= F.delay) introduce(F.head);
-    if (!F.elite && G.t > 45) {
-      F.elite = true;
+    if (!F.elite && G.t > (mut('hunt') ? 15 + 30 * (F.en || 0) : 45)) {
+      F.en = (F.en || 0) + 1; F.elite = F.en >= (mut('hunt') ? 3 : 1);
       spawn(F.head, { elite: true });
       UI.banner('elite', '指名手配', FOES[F.head].n + genName(foeGen(F.head)) + '・大型個体', '倒すとクリスタルの箱とコインを落とす');
     }
@@ -174,6 +177,7 @@ function director(dt) {
   const cap = isBoss ? 46 : Math.min(240, 50 + w * 16);
   let rate = isBoss ? 2.2 : Math.min(12, 2.6 + w * .8);
   if (E.length < cap * .3) rate *= 2;
+  if (mut('giant')) rate *= .58;
   F.acc = (F.acc || 0) + rate * dt;
   while (F.acc >= 1) {
     F.acc--;
@@ -196,6 +200,7 @@ const GOAL_TYPES = {
   gem:   { n: g => `クリスタルを${g.need}個集める`, need: () => goalNeed(1200, 3600) },
   safe:  { n: g => `${g.need}秒間ダメージを受けない`, need: () => Math.round((100 + 50 * goalK()) * warm()) },
   move:  { n: g => `${g.need}m 探索する`, need: () => goalNeed(2600, 3000) },
+  gim:   { n: g => ZONES[g.z].gl.replace('%', g.need), need: () => Math.max(1, Math.round(ZONES[zoneIdx()].gn * (.5 + .5 * goalK()) * warm())) },
   head:  { n: g => `${FOES[g.id].n}を${g.need}体倒す`, need: () => goalNeed(500, 1100) },
 };
 const goalK = () => Math.min(1, progressU() / 12);
@@ -204,9 +209,10 @@ const goalNeed = (a, b) => Math.round((a + (b - a) * goalK()) * warm() * rnd(.85
 function addGoal() {
   const have = G.goals.map(g => g.k);
   let ks = Object.keys(GOAL_TYPES).filter(k => !have.includes(k) && (k !== 'head' || !isBossWave(G.wave)));
-  const k = have.includes('kill') || have.includes('head') ? pick(ks.filter(k => k !== 'kill' && k !== 'head')) : (G.goalN && ks.includes('head') && rnd() < .4 ? 'head' : 'kill');
+  const k = have.includes('kill') || have.includes('head') ? (ks.includes('gim') && (G.goalN === 1 || rnd() < .5) ? 'gim' : pick(ks.filter(k => k !== 'kill' && k !== 'head'))) : (G.goalN && ks.includes('head') && rnd() < .4 ? 'head' : 'kill');
   const g = { k, need: G.goalN === 0 ? 14 : GOAL_TYPES[k].need(), v: 0 };
   if (k === 'head') g.id = headline(G.sector, G.wave);
+  if (k === 'gim') g.z = zoneIdx();
   G.goalN++;
   G.goals.push(g);
 }
@@ -328,25 +334,29 @@ function gacha(keepId) {
   G.rb++;
   return { before, after: G.P, pot, res: G.items.map((it, k) => ({ ...it, roll: res[k].roll })), old };
 }
-function nextSector() {
+function nextSector(route) {
   G.sector++; G.wave = 0; G.hp = 1; Snd.boss = false;
+  G.zone = null; G.mut = G.bonus = null; if (route) takeRoute(route); G.zone = zoneIdx();
+  if (!G.seen.includes(G.zone)) G.seen.push(G.zone);
+  gimReset(); gim.init = false;
   E = []; EB = []; ZN = []; B = []; AL = [];
   startWave();
   G.mode = 'play';
+  const z = ZONES[G.zone]; UI.banner('new', z.n, z.g, z.h);
 }
 
 /* ---------- セーブ ---------- */
 function save() {
   try {
-    const { P, pot, sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA } = G;
-    localStorage.setItem(SAVE_KEY, JSON.stringify({ P, pot, sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA }));
+    const { P, pot, zone, mut, bonus, mutUp, mutDown, seen, sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA } = G;
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ P, pot, zone, mut, bonus, mutUp, mutDown, seen, sector, wave, T, rb, items, gems, goalN, rec, bossN, kills, time, deaths, coins, sk, ar, eqS, eqA }));
   } catch (e) { /* 保存できない環境でも遊べる */ }
 }
 function hasOldSave() { try { return !!localStorage.getItem(OLD_SAVE_KEY); } catch (e) { return false; } }
 function loadSave() {
   try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s && Array.isArray(s.items) && s.items.length ? s : null; } catch (e) { return null; }
 }
-function resume(s) { newGame(); Object.assign(G, s); G.goals = []; recompute(); startWave(true); }
+function resume(s) { newGame(); Object.assign(G, s); if (s.zone === undefined) { G.zone = s.sector % ZONES.length; G.seen = ZONES.map((_, i) => i).filter(i => i <= s.sector); } G.goals = []; recompute(); startWave(true); }
 function retryWave() {
   // 装備はそのまま。脅威度だけ少し下げて同じウェーブをやり直す
   G.deaths++; G.hp = 1; G.T -= .18; G.queue = []; G.goals = [];
@@ -385,9 +395,11 @@ function nearest(range, skip) {
 }
 
 /* ---------- ダメージ ---------- */
-function hit(e, dmg, kx = 0, ky = 0, at = null) {
+function hit(e, dmg, kx = 0, ky = 0, at = null, env = false) { // env = 地形の仕掛けによるダメージ
   if (e.dead) return;
-  const af = affinity(e.f, at); dmg *= af;
+  const af = affinity(e.f, at); dmg *= af * gimDmg(e);
+  if (at && G.mut === 'storm') dmg *= at === G.mutUp ? 1.5 : at === G.mutDown ? .6 : 1;
+  if (!env && GM.length) gimHit(e.x, e.y, at);
   const cr = rnd() < S.crit;
   dmg *= S.dmg * rnd(.88, 1.12) * (cr ? 2.2 : 1);
   e.hp -= dmg; if (e.fl < (e.boss ? -.3 : -.1)) e.fl = e.boss ? .05 : .08;
@@ -405,6 +417,9 @@ function kill(e) {
     r.kills++; if (!e.elite) r.lg = Math.max(r.lg, e.lg);
   }
   burst(e.x, e.y, e.boss ? 60 : e.elite ? 24 : 5, e.boss ? 260 : 130);
+  if (e.sunk > clock && zoneIdx() === 1) progress('gim', 1);
+  if (mut('drought')) G.hp = Math.min(1, G.hp + .0022);
+  if (e.boss) { const o = E.find(x => x.boss && !x.dead); if (o) { G.flags.boss = o; shake = 9; Snd.play('boom'); return; } } // 双子はもう1体も倒す
   if (e.mid) return midDown(e);
   if (e.boss) return bossDown(e);
   Snd.play('kill');
@@ -413,6 +428,8 @@ function kill(e) {
     for (let i = 0; i < 12; i++) gem(e.x + rnd(-40, 40), e.y + rnd(-40, 40), 1);
     shake = 6; Snd.play('boom');
   } else {
+    if (e.mini) { if (rnd() < .3) gem(e.x, e.y, 1); return; }
+    if (mut('split')) for (const s of [-1, 1]) { const m = spawn(e.id, { mini: true, x: e.x + s * 14, y: e.y }); if (m) m.kx = s * 160; }
     gem(e.x, e.y, 1);
     const q = rnd();
     if (q < .006) PICK.push({ k: 'heart', x: e.x, y: e.y });
@@ -640,6 +657,7 @@ function bullets(dt) {
     b.x += b.vx * dt; b.y += b.vy * dt;
     if (b.k === 'chakram') cutBullets(b.x, b.y, b.r + 4);
     near(b.x, b.y, b.r, e => {
+      if (b.k === 'shard') { if (e.bid === b.bid) return; e.bid = b.bid; hit(e, b.dmg, b.vx * .1, b.vy * .1, null, true); if (--b.p <= 0) { b.t = 0; return true; } return; }
       if (b.k === 'chakram') { if (e.cc > clock) return; e.cc = clock + .25; hit(e, b.dmg, b.vx * .15, b.vy * .15, 'blade'); return; }
       if (e.bid === b.bid) return;
       e.bid = b.bid;
@@ -697,7 +715,9 @@ function foes(dt) {
         if (e.cd < 0) { e.cd = rnd(3, 5); if (d < 320 && d > 90) { const a = rnd(TAU); burst(e.x, e.y, 3, 60); e.x = hero.x + Math.cos(a) * 130; e.y = hero.y + Math.sin(a) * 130; } }
         break;
     }
+    if (mut('barrage') && !e.boss && !e.mini && (e.bq -= dt) < 0) { e.bq = rnd(6, 11); if (d < 340 && d > 90) shoot(e, Math.atan2(dy, dx), 130, 5, .7); }
     if (e.slow > clock && !e.boss) sp *= .68;
+    if (e.sunk > clock) sp *= .35;
     e.x += (mx * sp + e.kx) * dt; e.y += (my * sp + e.ky) * dt;
     const fr = Math.max(0, 1 - dt * 8); e.kx *= fr; e.ky *= fr;
     e.face = dx < 0 ? -1 : 1;
@@ -741,10 +761,9 @@ function update(dt) {
   clock += dt; frameN++; G.time += dt;
   hero.inv -= dt;
   const l = Math.hypot(input.x, input.y), m = l > 1 ? 1 / l : 1;
-  hero.vx = input.x * m * S.speed; hero.vy = input.y * m * S.speed;
-  hero.x += hero.vx * dt; hero.y += hero.vy * dt;
+  gimMove(dt, input.x * m * S.speed, input.y * m * S.speed);
   if (l > .1) { hero.bob += dt * 11; if (Math.abs(input.x) > .1) hero.face = input.x < 0 ? -1 : 1; progress('move', Math.hypot(hero.vx, hero.vy) * dt / 20); }
-  G.hp = Math.min(1, G.hp + S.regen * dt);
+  G.hp = Math.min(1, G.hp + (mut('drought') ? 0 : S.regen * dt));
   progress('safe', dt);
   const grow = paceRate(G.P) * dt; for (const k in SHARE) G.pot[k] += grow * SHARE[k];
 
@@ -752,6 +771,7 @@ function update(dt) {
   else director(dt);
 
   buildGrid();
+  gimUpdate(dt);
   foes(dt);
   if (G.mode !== 'play') return;
   if (!G.flags.won) { weapons(dt); skills(dt); allies(dt); }
@@ -763,7 +783,7 @@ function update(dt) {
     const dx = hero.x - g.x, dy = hero.y - g.y, d = Math.hypot(dx, dy) || 1;
     if (d < S.mag) g.pull = true;
     if (g.pull) { g.sp = Math.min(720, g.sp + 1100 * dt); g.x += dx / d * g.sp * dt; g.y += dy / d * g.sp * dt; }
-    if (d < 16) { G.gems += g.v; progress('gem', g.v); g.got = true; Snd.play('gem'); }
+    if (d < 16) { const v = g.v * (G.bonus === 'gem' ? (rnd() < .5 ? 2 : 1) : 1); G.gems += v; progress('gem', v); g.got = true; Snd.play('gem'); }
   }
   for (const p of PICK) if (Math.hypot(p.x - hero.x, p.y - hero.y) < 26) {
     p.got = true; Snd.play('ui');
@@ -798,7 +818,7 @@ function groundTile(z) {
 }
 function put(img, x, y, h, sx = 1, sy = 1) { const w = h * img.width / img.height * sx; h *= sy; cx.drawImage(img, x - w / 2, y - h, w, h); }
 function draw() {
-  const { w, h, s, dpr } = view, z = ZONES[G.sector % ZONES.length];
+  const { w, h, s, dpr } = view, z = ZONES[zoneIdx()];
   camX = hero.x; camY = hero.y;
   let ox = w / 2 - camX, oy = h * .48 - camY;
   if (shake > .3) { if (!reduceMotion) { ox += rnd(-shake, shake); oy += rnd(-shake, shake); } shake *= .86; }
@@ -810,6 +830,7 @@ function draw() {
     cx.drawImage(t, Math.round((x + ox) * k) / k, Math.round((y + oy) * k) / k, N + .6, N + .6);
   cx.setTransform(k, 0, 0, k, ox * k, oy * k);
   const L = -ox - 70, R = -ox + w + 70, U = -oy - 70, D = -oy + h + 130;
+  gimUnder(L, R, U, D);
 
   for (const q of ZN) { cx.fillStyle = 'rgba(255,70,70,.18)'; cx.strokeStyle = '#ff5d57'; cx.lineWidth = 2; cx.beginPath(); cx.arc(q.x, q.y, q.r, 0, TAU); cx.fill(); cx.stroke(); cx.fillStyle = 'rgba(255,70,70,.35)'; cx.beginPath(); cx.arc(q.x, q.y, q.r * clamp(1 - q.t / q.t0, 0, 1), 0, TAU); cx.fill(); }
   if (S.form.field) { const r = fieldR(); cx.fillStyle = 'rgba(181,123,255,.13)'; cx.strokeStyle = 'rgba(181,123,255,.6)'; cx.lineWidth = 2; cx.beginPath(); cx.arc(hero.x, hero.y, r + Math.sin(clock * 6) * 3, 0, TAU); cx.fill(); cx.stroke(); }
@@ -823,6 +844,7 @@ function draw() {
   for (const g of GEM) { if (g.x < L || g.x > R || g.y < U || g.y > D) continue; cx.fillStyle = '#140c22'; cx.fillRect(g.x - 4, g.y - 6, 8, 12); cx.fillStyle = g.v > 3 ? '#ffe14d' : '#7deaf0'; cx.fillRect(g.x - 2.5, g.y - 4.5, 5, 9); cx.fillStyle = '#fff'; cx.fillRect(g.x - 2.5, g.y - 4.5, 2, 3); }
   for (const p of PICK) pickup(p);
 
+  gimSprites();
   const vis = []; for (const e of E) if (e.x > L && e.x < R && e.y > U && e.y < D) vis.push(e);
   vis.sort((a, b) => a.y - b.y);
   cx.fillStyle = 'rgba(10,5,20,.35)';
@@ -843,7 +865,8 @@ function draw() {
   if (S.form.saber) { const n = 1 + S.form.saber, r = bladeR(), Z = S.size; for (let i = 0; i < n; i++) { const a = hero.ang + i / n * TAU; cx.save(); cx.translate(hero.x + Math.cos(a) * r, hero.y + Math.sin(a) * r); cx.rotate(a + Math.PI * .75 + .5); cx.drawImage(_spr[ico.saber], -15 * Z, -15 * Z, 30 * Z, 30 * Z); cx.restore(); }
     if (ico.saber === 'saberX') for (let i = 0; i < n; i++) { const a = -hero.ang * .8 + i / n * TAU; cx.save(); cx.translate(hero.x + Math.cos(a) * (r + 44 * Z), hero.y + Math.sin(a) * (r + 44 * Z)); cx.rotate(a - Math.PI * .25); cx.drawImage(_spr.saberX, -20 * Z, -20 * Z, 40 * Z, 40 * Z); cx.restore(); } }
   for (const b of B) {
-    if (b.k === 'shot' && b.evo) { const ux = b.vx / 540, uy = b.vy / 540; cx.strokeStyle = '#ff6b3c'; cx.lineWidth = 15 * S.size; line(b.x - ux * 24, b.y - uy * 24, b.x, b.y); cx.strokeStyle = '#ffcf4d'; cx.lineWidth = 9 * S.size; line(b.x - ux * 18, b.y - uy * 18, b.x, b.y); cx.fillStyle = '#fff'; dot(b.x, b.y, 5 * S.size); }
+    if (b.k === 'shard') { cx.save(); cx.translate(b.x, b.y); cx.rotate(Math.atan2(b.vy, b.vx)); cx.fillStyle = '#eaffff'; cx.beginPath(); cx.moveTo(11, 0); cx.lineTo(-7, -4); cx.lineTo(-7, 4); cx.fill(); cx.restore(); }
+    else if (b.k === 'shot' && b.evo) { const ux = b.vx / 540, uy = b.vy / 540; cx.strokeStyle = '#ff6b3c'; cx.lineWidth = 15 * S.size; line(b.x - ux * 24, b.y - uy * 24, b.x, b.y); cx.strokeStyle = '#ffcf4d'; cx.lineWidth = 9 * S.size; line(b.x - ux * 18, b.y - uy * 18, b.x, b.y); cx.fillStyle = '#fff'; dot(b.x, b.y, 5 * S.size); }
     else if (b.k === 'shot') { const l = 540, ux = b.vx / l, uy = b.vy / l; cx.strokeStyle = '#38a8c8'; cx.lineWidth = 7 * S.size; line(b.x - ux * 14, b.y - uy * 14, b.x, b.y); cx.strokeStyle = '#eaffff'; cx.lineWidth = 3 * S.size; line(b.x - ux * 11, b.y - uy * 11, b.x, b.y); }
     else { cx.save(); cx.translate(b.x, b.y); const m = b.k === 'missile'; cx.rotate(m ? Math.atan2(b.vy, b.vx) + Math.PI / 4 : clock * 16); const q = m ? (b.mini ? 8 : b.evo ? 15 : 11) * S.size : b.r + 3; cx.drawImage(_spr[b.k + (b.evo || b.mini ? 'X' : '')], -q, -q, q * 2, q * 2); cx.restore(); }
   }
@@ -861,8 +884,9 @@ function draw() {
     else if (f.beam) { const q = f.t / f.t0; for (const [c, m] of [[f.c ? 'rgba(123,63,209,.5)' : 'rgba(56,168,200,.55)', 2], [f.c || '#7deaf0', 1.2], ['#fff', .5]]) { cx.strokeStyle = c; cx.lineWidth = f.w * m * q + .5; line(f.x, f.y, f.x + Math.cos(f.a) * f.beam, f.y + Math.sin(f.a) * f.beam); } }
     else { cx.fillStyle = f.c; cx.fillRect(f.x - 2, f.y - 2, 4, 4); }
   }
+  gimOver(w, h, ox, oy);
   // 大きな光線や爆発に隠れないよう、自機と敵の弾は手前に描く
-  if (S.size > 1.15 || AL.some(a => a.k === 'sweep')) drawHero();
+  if (S.size > 1.15 || zoneIdx() === 5 || AL.some(a => a.k === 'sweep')) drawHero();
   for (const b of EB) { cx.fillStyle = '#140c22'; dot(b.x, b.y, b.r + 2); cx.fillStyle = b.hv ? '#9a4dff' : '#ff5d57'; dot(b.x, b.y, b.r); cx.fillStyle = b.hv ? '#e9d4ff' : '#ffe9c0'; dot(b.x, b.y, b.r * .45); }
   cx.textAlign = 'center'; cx.lineWidth = 3; cx.strokeStyle = '#140c22';
   for (const p of POP) { cx.font = (p.c === true ? '900 17px' : p.af > 1 ? '900 14px' : p.af < 1 ? '700 10px' : '800 12px') + ' system-ui,sans-serif'; cx.globalAlpha = Math.min(1, p.t * 4); cx.fillStyle = p.c === 2 ? '#ff5d57' : p.af > 1 ? '#ff9a3c' : p.af < 1 ? '#9a93b3' : p.c ? '#ffe14d' : '#fff'; cx.strokeText(p.s, p.x, p.y); cx.fillText(p.s, p.x, p.y); }

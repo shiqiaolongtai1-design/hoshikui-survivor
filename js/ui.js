@@ -45,8 +45,8 @@ const UI = {
     if (b && !b.dead) { const bk = b.f.n + b.gen; if (this.bk !== bk) { this.bk = bk; $('bossn').innerHTML = b.f.n + genName(b.gen) + affText(b.f); } $('bosshp').textContent = fmtLog(Math.log10(Math.max(b.hp, 1e-9)) + G.sx); $('bossbar').style.width = clamp(b.hp / b.mhp, 0, 1) * 100 + '%'; }
   },
   wave() {
-    const z = ZONES[G.sector % ZONES.length];
-    $('zone').innerHTML = `セクター${G.sector + 1}<br>${z.n}`;
+    const z = ZONES[zoneIdx()];
+    $('zone').innerHTML = `セクター${G.sector + 1}<br>${z.n}${G.mut ? `<br><em>異変：${MUTS[G.mut].n}</em>` : ''}`;
     $('steps').innerHTML = Array.from({ length: WAVES }, (_, i) => `<i class="${isBossWave(i) ? 'b ' : ''}${i < G.wave ? 'done' : i === G.wave ? 'now' : ''}"></i>`).join('');
   },
   banner(kind, top, name, sub, foe) {
@@ -60,7 +60,8 @@ const UI = {
     if (!b) { this.bt = 0; el.className = ''; return; }
     el.innerHTML = `<small>${esc(b.top)}</small><strong>${esc(b.name)}</strong><span>${esc(b.sub || '')}</span>${b.foe ? affText(b.foe) : ''}`;
     el.className = ''; void el.offsetWidth; el.className = 'on ' + b.kind;
-    this.bt = setTimeout(() => this.nextBanner(), 2200);
+    const ms = (b.sub || '').length > 28 && !b.foe ? 5000 : 2200; el.style.animationDuration = ms - 100 + 'ms'; // 長い説明はゆっくり見せる
+    this.bt = setTimeout(() => this.nextBanner(), ms);
   },
 
   title() {
@@ -78,7 +79,7 @@ const UI = {
     const cards = this.cards = rollCards();
     Snd.play('item');
     this.show(`
-      <h2>${why === 'box' ? '補給コンテナ' : '目標達成'}</h2><p>アイテムを1つ選ぶ</p>
+      <h2>${why === 'box' ? '補給コンテナ' : why === 'bonus' ? '降下地点の報酬' : '目標達成'}</h2><p>アイテムを1つ選ぶ</p>
       <div class="cards">${cards.map((c, i) => {
         const it = item(c.id), D = it ? { n: iname(it), d: idesc(it) } : ITEMS[c.id], r = it ? it.r : G.rb;
         const cur = it ? form(it) : 0, nx = formOf(r, it ? it.lv + (c.big ? 5 : 3) : c.big ? 3 : 1);
@@ -170,6 +171,7 @@ const UI = {
     this.show(`
       <h2>一時停止</h2>
       <button class="big" data-a="close" data-focus>つづける</button>
+      ${this.here()}
       <button data-a="snd">サウンド：${Snd.on ? 'オン' : 'オフ'}</button>
       <button data-a="quit">タイトルへ<small>このウェーブの最初から再開できる</small></button>
       <p class="hint">プレイ時間 ${Math.floor(G.time / 3600)}時間${Math.floor(G.time / 60) % 60}分・戦闘力 ${fmtLog(G.P)}</p>
@@ -208,11 +210,22 @@ const UI = {
       if (k < R.res.length) Snd.play(R.res[k].roll.u > 1 ? 'rare' : 'item');
       const done = k >= R.res.length;
       this.show(`<h2>圧縮結果</h2><div class="cards">${R.res.map((i, j) => j <= k ? `<div class="card ${j === k ? 'pop' : ''}" style="--c:${rarColor(i.r)}">${icon(iicon(i), 'lg')}<span class="ct"><em>${i.roll.n}</em><b>${chip(ITEMS[i.id].at)}${iname(i)}</b><span>レア度 ${rarName(i.r)}${BOOST[i.id] ? '・' + boostText(i.id, boostOf(i.id, i.r, i.lv)) : `・性能段階 ${form(i)}`}</span></span><span class="mul">${gainText(R.pot * i.roll.u)}<small>成長</small></span></div>` : '<div class="card hid">?</div>').join('')}</div>
-        ${done ? `<p class="jump"><span>${fmtLog(R.before)}</span>→<b>${fmtLog(R.after)}</b></p><p class="hint">3つの平均で、戦闘力 ${gainText(R.after - R.before)}</p><p>戦闘力の上昇に反応して、惑星の生物も強くなった。</p><button class="big" data-a="next" data-focus>セクター${G.sector + 2}へ降下</button>` : ''}`);
+        ${done ? `<p class="jump"><span>${fmtLog(R.before)}</span>→<b>${fmtLog(R.after)}</b></p><p class="hint">3つの平均で、戦闘力 ${gainText(R.after - R.before)}</p><p>戦闘力の上昇に反応して、惑星の生物も強くなった。</p><button class="big" data-a="next" data-focus>次の行き先を選ぶ</button>` : ''}`);
       if (!done) setTimeout(() => step(k + 1), 650); else Snd.play('win');
     };
     setTimeout(() => step(0), 1100);
   },
+
+  route() {
+    const R = this.routes = rollRoutes();
+    this.show(`<h2>セクター${G.sector + 2}の降下地点</h2><p>地形と異変を見て、行き先を1つ選ぶ。</p>
+      <div class="cards">${R.map((r, i) => { const z = ZONES[r.zone];
+        return `<button class="route" data-a="route" data-i="${i}" style="--z:${z.b};--p:${z.p}" ${i ? '' : 'data-focus'}>
+          <b>${z.n}</b><span class="g">${z.g}</span><span>${z.h}</span>
+          ${r.mut ? `<span class="m"><i>異変</i>${MUTS[r.mut].n}：${mutText(r.mut, r.up, r.down)}</span>` : '<span class="m no"><i>異変</i>なし</span>'}
+          <span class="b"><i>報酬</i>${r.bonus ? BONUS[r.bonus].n : 'なし'}</span></button>`; }).join('')}</div>`);
+  },
+  here() { const z = ZONES[zoneIdx()]; return `<div class="here"><b>${z.n}：${z.g}</b><span>${z.h}</span>${G.mut ? `<span class="m">異変「${MUTS[G.mut].n}」：${mutText(G.mut, G.mutUp, G.mutDown)}</span>` : ''}</div>`; },
 
   act(b) {
     const a = b.dataset.a; Snd.init();
@@ -220,7 +233,7 @@ const UI = {
     switch (a) {
       case 'new':
         if (loadSave() && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'いまの記録を消して始める'; return; }
-        newGame(); startWave(true); save(); this.hide(); G.mode = 'play'; break;
+        newGame(); startWave(true); save(); this.hide(); G.mode = 'play'; this.banner('new', ZONES[0].n, ZONES[0].g, ZONES[0].h); break;
       case 'cont': resume(loadSave()); this.hide(); G.mode = 'play'; break;
       case 'card': { const c = this.cards[+b.dataset.i]; if (!c) return; takeCard(c); Snd.play('item'); this.hide(); G.mode = 'play'; hero.inv = Math.max(hero.inv, .8); break; }
       case 'tab': this.tab = b.dataset.id; this.drawInv(true); break;
@@ -237,7 +250,8 @@ const UI = {
       case 'retry': retryWave(); this.hide(); break;
       case 'keep': this.keep = this.keep === b.dataset.id ? null : b.dataset.id; this.drawGacha(); break;
       case 'pull': this.pull(); break;
-      case 'next': this.hide(); nextSector(); break;
+      case 'next': this.route(); break;
+      case 'route': { const r = this.routes[+b.dataset.i]; this.hide(); nextSector(r); break; }
     }
   },
 };

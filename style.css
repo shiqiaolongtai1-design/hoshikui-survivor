@@ -111,3 +111,9 @@ b.at{display:inline-block;min-width:1.5em;padding:0 .2em;margin-right:5px;backgr
 .ct b.at,.detail b.at{color:var(--ink);font-size:11px}.ct u.good,.detail u.good{color:var(--lime);text-decoration:none}.ct u.poor,.detail u.poor{color:#ff9a8f;text-decoration:none}.detail u{font-size:12px}
 .slot b.at.cn{position:absolute;left:2px;top:2px;margin:0;font-size:9px;line-height:1.35}.dex .aff{margin-left:8px}.dex span b.at{display:inline-block;color:var(--ink);font-size:10px}.dex span b.at.rs{color:#cfc6e6}
 .nextf{background:var(--bg2);padding:7px 8px;text-align:center}.nextf small{font-size:12px;color:var(--dim)}.nextf div{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 8px;margin-top:4px}.nextf span{display:grid;justify-items:center;gap:2px}.nextf img{width:28px;height:28px;object-fit:contain;image-rendering:pixelated}.nextf b.at{margin:0}
+
+/* 行き先の選択 */
+.route{display:grid;gap:3px;text-align:left;background:linear-gradient(var(--z),var(--z));box-shadow:var(--px),inset 0 0 0 3px var(--p);padding:11px 13px;font-size:12px;line-height:1.5}
+.route>b{font-size:17px;line-height:1.3}.route .g{color:var(--p);font-size:14px}.route i{font-style:normal;display:inline-block;background:var(--ink);padding:0 6px;margin-right:7px;font-size:11px}.route .m{color:#ffb0a8;margin-top:3px}.route .m.no{color:var(--dim)}.route .b{color:var(--yl)}
+.here{background:var(--bg2);padding:9px 12px;display:grid;gap:2px;font-size:12px}.here b{font-size:14px;color:var(--yl)}.here .m{color:#ffb0a8}
+#zone em{font-style:normal;color:#ffb0a8}#banner span{max-width:34em;margin-inline:auto}
